@@ -135,6 +135,29 @@ class ReleasesTest(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn('data.bin differs from the newest release and is a Git LFS pointer', out)
 
+    def test_lfs_pointer_on_the_served_list_passes(self):
+        """ROUND7 R7-16, U1 C4: a pointer beyond the release passes when lfs_served.txt lists its path
+        and object id; a made-up one that is not listed (or listed with another id) still fails."""
+        repo = self.build()
+        oid = '1' * 64
+        # Inherited, as the real ones: added below the fork's base, so no commit of ours adds it (a
+        # commit of ours that adds a pointer still fails, rule 1).
+        below = repo.commit('Inherited data', {'data.bin': 'version https://git-lfs.github.com/spec/v1\n'
+                                                           'oid sha256:%s\nsize 3\n' % oid})
+        repo.commit('The list', {'release/ios/lfs_served.txt': 'address https://lfs.example.invalid\n'
+                                                               'data.bin %s 3 2026-11-19\n' % oid})
+        code, out = self.check(base=below)
+        self.assertEqual(code, 0, out)
+        self.assertIn('(1 pointers served by Blender\'s server and listed, 0 not)', out)
+        below = repo.commit('Inherited other data', {'other.bin': 'version https://git-lfs.github.com/spec/v1\n'
+                                                                  'oid sha256:%s\nsize 3\n' % ('2' * 64)})
+        repo.commit('A wrong list', {'release/ios/lfs_served.txt': 'address https://lfs.example.invalid\n'
+                                                                   'data.bin %s 3 2026-11-19\n'
+                                                                   'other.bin %s 3 2026-11-19\n' % (oid, '3' * 64)})
+        code, out = self.check(base=below)
+        self.assertEqual(code, 1, out)
+        self.assertIn('other.bin differs from the newest release and is a Git LFS pointer not on lfs_served.txt', out)
+
     def test_private_message_of_ours_fails(self):
         repo = self.build()
         repo.commit('Built in /Users/' + 'someone/build')

@@ -1,0 +1,51 @@
+# Git LFS pointers this fork carries that differ from the newest Blender release it records, and
+# whose objects Blender's large-file server serves (ROUND7 U1 C4, R7-16). Written by
+# `release/ios/check_lfs_served.py --record`, read by it and by `check_publishable.sh` (P3): a
+# pointer that differs from the release passes only if its path and object id are here.
+#
+#     address <url>
+#     <path> <object id> <size> <date last seen served>
+
+address https://projects.blender.org/blender/blender.git/info/lfs
+assets/ios_starter/starter_materials.blend 3ee947d8c2335116019b7f97b8392767746587aefa42395f154e36affc22ef3c 10136196 2026-11-19
+assets/ios_starter/starter_modifiers.blend 2b4378deb626da59f466976cd4c2f0115cddf174deab3b807d58b31e80e44024 525162 2026-11-19
+assets/ios_starter/starter_objects.blend 3bbacf94e028eeb6ec53e75fb3c2df25693bc656d2d4a9d84eb181a9488ed451 8092979 2026-11-19
+assets/ios_starter/starter_scenes.blend 4e9b4400d403d924efed089c51232b9ffb1a36e59dae4dfcf10f74272d83b4bb 178661 2026-11-19
+release/ios/Blender.app/Assets/arrowdown.pdf 6e5a25ac11c9e719f5db408266bea0657af6c1f68d55b5af057410ddc9a48351 4114 2026-11-19
+release/ios/Blender.app/Assets/arrowleft.pdf 5bfc57b5a1be13307972f6b58f47db1f8c05997b560e5d3dea4ca019044e52b2 4108 2026-11-19
+release/ios/Blender.app/Assets/arrowright.pdf 0156b8d368d82b7c4073bd40075d9ac9f1b4c5a1da19b57c265cda57f1c679af 4113 2026-11-19
+release/ios/Blender.app/Assets/arrowup.pdf ba4dca1c15f5f855f4bd58f1ff4b88c34183468b63504caa7a819f1e2949fafd 4105 2026-11-19
+release/ios/Blender.app/Assets/crossc.pdf 6768c25199069f51556ca96af9529d983fab8fed0045b6d07d4bbeeac693b23e 4079 2026-11-19
+release/ios/Blender.app/Assets/eraser.pdf 27c7b181b29ce632ac792ea384b2f5f338df59ee6f8110b625d4a8aaf64d0355 4187 2026-11-19
+release/ios/Blender.app/Assets/eyedropper.pdf f676a9b30136af1814648e3ba6e726cfb2081493976b5c925d36c87c2b9af85e 4500 2026-11-19
+release/ios/Blender.app/Assets/knife.pdf ae23c052a3054c5cf63c7211ef1d0fda424979a2a2d6365bf7db068a3839878a 4134 2026-11-19
+release/ios/Blender.app/Assets/paint_cursor_cross.pdf 96387030fc6d9b43f19140f19cfdf9f40fa47e9bdc27312df21fc9926c975c14 4300 2026-11-19
+release/ios/Blender.app/Assets/paint_cursor_dot.pdf f2275bba0b5df94b8f54383349aaa735ef42708c88dfa42d6b265d7988fdd83d 4147 2026-11-19
+release/ios/Blender.app/Assets/pen.pdf 97bb4e0cde6c0554fae47d8f1bded940ac7572361bbbe35be2ccd3eae524d741 4173 2026-11-19
+release/ios/Blender.app/Assets/scrollew.pdf c6fb81759148d81c335f93521a491e8a2ab218e8aa354010c09293fd32d26484 4157 2026-11-19
+release/ios/Blender.app/Assets/scrollns.pdf 34778518fa6f3ea05d61a9478842c566aecef92edb3a8908e52db9ef361a8d8e 4175 2026-11-19
+release/ios/Blender.app/Assets/scrollnsew.pdf 0704a328289b4028fd37417261d35c087c9baf9ed6e11587d1d8315972b5db85 4317 2026-11-19
+release/ios/Blender.app/Assets/splith.pdf cce946692141112e017cfbc388de1a5ac365bc3f82775585187651941bd1820a 4351 2026-11-19
+release/ios/Blender.app/Assets/splitv.pdf 0c8d9f2fe436a8bc8712c841a449158eed7bc2e62182161a7ff1de506c53b860 4343 2026-11-19
+release/ios/Blender.app/Assets/zoomin.pdf 47c8967baa84bff342c693dc8ddb0c248087d5ff136aedce6690d334a872bc26 50301 2026-11-19
+release/ios/Blender.app/Assets/zoomout.pdf e374cdaf43245d3b19a14dad21374c903752c3ad810a24b6018476211ec840b2 50348 2026-11-19
+release/ios/background.tif 74d7a99b6f0406db4399b0f16c05186a374902a0c7a24b1e38d82e66edbc14af 143624 2026-11-19
+release/ios/buildbot/background.tif 796cd38f0350d7846d32f06a154745b38a06600d45c51bd251b0657252904966 220950 2026-11-19
+release/ios/launcher/Suzanne.usdz 80c0a1f160ec8af3cae2da74d925c7856f9662f66368c31f19916c463bd42e9e 607932 2026-11-19
+release/ios/templates/library/animation-2d.blend 7a373a484c23ebd5f4516a4202711e1c0a8f41f489dba7bacee16060ffbb22f2 184003 2026-11-19
+release/ios/templates/library/animation-2d.png 51fcbbc6e1fe363555ffe243ed3a728eaa2648381beb24cccef7ec1a349de20e 76898 2026-11-19
+release/ios/templates/library/animation-3d.blend e5fb9588aa6173268954e73f6fe8fac39868329e82c087f128646fb932689899 95475 2026-11-19
+release/ios/templates/library/animation-3d.png 342ccd8c88118f09f91cc6e4e9685b67a56431a5249d99297d005e752c5d18b2 169647 2026-11-19
+release/ios/templates/library/character-animation.blend 0d5b325345e391b76b563762fa818e08c581a1c56f1910425317fe8e42888b7b 20062709 2026-11-19
+release/ios/templates/library/character-animation.png a80a98cb8bbd458136f0c2da927b69ad199618469e650502069182cebcdb4fe1 259251 2026-11-19
+release/ios/templates/library/drawing.blend 249a81b12ffe858ed98908e369f7244b0d16cc6c54e7485621d0ab6a3581656d 184016 2026-11-19
+release/ios/templates/library/drawing.png 42c1715cf96f0f0d2ebf289c23987dd13512f8c41618896e0e86194cb9ec795e 76893 2026-11-19
+release/ios/templates/library/general.blend 754bdcc9d6bb06ab7187381356b4d2b924da1fd268f464e0e6373215edffdf49 95460 2026-11-19
+release/ios/templates/library/general.png ab2420ab29109bd653853200d7d5df0ba59550b0bf925e12bbe9dbb806523561 169642 2026-11-19
+release/ios/templates/library/sculpt.blend 3e7f885e6fe888634da4f9c0eb47b5c6a4c619fdf987de6de744211a8a4dc5cc 759833 2026-11-19
+release/ios/templates/library/sculpt.png 589268b39ca87b4c1e544786d87912fc22091190a9ff22eec95b9d082308662a 204603 2026-11-19
+release/ios/templates/library/storyboard.blend 16d1bdd0c6315610ebe4b8d9009446f53d1d3b6b8ff5eb76e1f3aa71d6ac66c6 111150 2026-11-19
+release/ios/templates/library/storyboard.png c1ef22608bff470d34fe178622cbb07c0718ac9686f277098ddb1fff4a0b689f 19678 2026-11-19
+release/visionos/AppIcon.xcassets/AppIcon.solidimagestack/Back.solidimagestacklayer/Content.imageset/back.png 583c6fdbe25fc049ae207023a34c01459d2cc77b538b8f1f66d7552e63eaeee9 189242 2026-11-19
+release/visionos/AppIcon.xcassets/AppIcon.solidimagestack/Front.solidimagestacklayer/Content.imageset/front.png 14605c199aba442920000669394411506aacab5f2098001a13230e38ce5e4d80 26039 2026-11-19
+release/visionos/AppIcon.xcassets/AppIcon.solidimagestack/Middle.solidimagestacklayer/Content.imageset/middle.png acc015a65e422b2ab85f401101eead5fb02d298973243873056c54bcdaad56cc 59840 2026-11-19

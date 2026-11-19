@@ -25,7 +25,8 @@
 # Where the branch holds Blender releases (ROUND7 U1 B3), `release/ios/upstream_base.txt` at <tip>
 # records them (P1): a commit reachable from a recorded release is upstream's and is not held to the
 # owner's identity, nor is its change read (P2); the files that differ from the newest recorded
-# release are read whole for Git LFS pointers and private strings, and each other commit's own change
+# release are read whole for Git LFS pointers (one passes only if `lfs_served.txt` lists its path and
+# object id: R7-16) and private strings, and each other commit's own change
 # as above, except a recorded synthetic commit (P3), whose tree must be byte-identical to its
 # release's or the check fails (P4). Without that file the range is <base>..<tip> as always.
 #
@@ -125,16 +126,24 @@ rm -f "${TMPDIR:-/tmp}/check_publishable_lfs.$$"
 echo "Git LFS: $lfs_checked commits read"
 if [ -n "$newest" ]; then
   # P3: what the tree holds beyond the newest release, read whole at <tip>.
-  pointers=0
+  # A pointer passes only if its path and object id are on `lfs_served.txt` at <tip>: an object
+  # Blender's large-file server serves (ROUND7 R7-16, U1 C4; `check_lfs_served.py` asks it).
+  served="$(git show "$tip:release/ios/lfs_served.txt" 2>/dev/null | awk '!/^#/ && NF == 4 {print $1 " " $2}')"
+  pointers=0 listed=0
   for path in $(git diff --name-only --diff-filter=AMT "$newest" "$tip"); do
     size="$(git cat-file -s "$tip:$path" 2>/dev/null || echo 0)"
     if [ "$size" -lt 1024 ] &&
         git cat-file -p "$tip:$path" 2>/dev/null | head -n 1 | grep -q '^version https://git-lfs'; then
-      fail "$path differs from the newest release and is a Git LFS pointer"
-      pointers=$((pointers + 1))
+      oid="$(git cat-file -p "$tip:$path" | sed -n 's/^oid sha256://p')"
+      if printf '%s\n' "$served" | grep -qxF "$path $oid"; then
+        listed=$((listed + 1))
+      else
+        fail "$path differs from the newest release and is a Git LFS pointer not on lfs_served.txt"
+        pointers=$((pointers + 1))
+      fi
     fi
   done
-  echo "Git LFS: the files that differ from the newest release read ($pointers pointers)"
+  echo "Git LFS: the files that differ from the newest release read ($listed pointers served by Blender's server and listed, $pointers not)"
 fi
 
 # 2. Identity.

@@ -17,7 +17,8 @@
 #                 every cipher listed and the encryption key written from the check and the owner's
 #                 recorded claim (`check_no_encryption_library.py`, ENCRYPTION_CLAIM)
 #   7. checks     identity, layout, privacy manifests, artwork (`test_testflight_packaging.py`)
-#   8. archive    signed `.xcarchive` (`archive_testflight.py`), and
+#   8. archive    signed `.xcarchive` (`archive_testflight.py`), once the large files this source
+#                 holds as pointers are served that day (`check_lfs_served.py`), and
 #   9. export     an App Store `.ipa` on disk (`xcodebuild -exportArchive`, destination `export`)
 # Steps 8 and 9 run only when the settings name a team and a signing identity, a provisioning
 # profile for <team>.<bundle id> is installed, and the checkout is clean; otherwise the script
@@ -321,6 +322,15 @@ PYTHON
     printf '  - %s\n' "${missing[@]}"
     return 0
   fi
+
+  # The large files this source holds as pointers must be served that day, or the source a tester's
+  # build names is not whole (ROUND7 R7-16, U1 C4). Asked before archiving; no setting passes it.
+  step lfs
+  if ! "$python" -B "$release/check_lfs_served.py" > "$logs/lfs.log" 2>&1; then
+    sed 's/^/  /' "$logs/lfs.log"
+    fail "a large file of this source is not served by the address .lfsconfig names, or it could not be asked (release/ios/lfs_served.txt)"
+  fi
+  tail -1 "$logs/lfs.log"
 
   step archive
   local archive="$BUILD_DIR/Satsuma3D.xcarchive"
