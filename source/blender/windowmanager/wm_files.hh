@@ -129,6 +129,7 @@ bool wm_file_write(bContext *C,
 /** Where the open file is auto-saved. */
 void wm_autosave_location(char filepath[FILE_MAX]);
 
+void WM_OT_save_auto_save(wmOperatorType *ot);
 void WM_OT_save_homefile(wmOperatorType *ot);
 void WM_OT_save_userpref(wmOperatorType *ot);
 void WM_OT_read_userpref(wmOperatorType *ot);

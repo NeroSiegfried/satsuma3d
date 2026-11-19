@@ -21,7 +21,7 @@ extension Blender_NativeUI_Number {
   var shownFactor: Double { isAngle ? 180.0 / .pi : 1 }
 
   /** As Blender draws it: exactly the decimals Blender shows for this property and value
-   * (`precision`, which the bridge sends from `ui_but_calc_float_precision`), so `1.143` and
+   * (`precision`, which the bridge sends from `but_calc_float_precision`), so `1.143` and
    * `1.000`, never a float's noise. */
   func format(_ value: Double) -> String {
     var shown = value * shownFactor

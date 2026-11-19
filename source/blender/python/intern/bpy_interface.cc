@@ -44,6 +44,9 @@
 
 #include "bpy_app_translations.hh"
 
+#include "DNA_freestyle_types.h"
+#include "DNA_layer_types.h"
+#include "DNA_scene_types.h"
 #include "DNA_text_types.h"
 
 #include "BKE_appdir.hh"
@@ -118,8 +121,17 @@ void BPY_context_update(bContext *C)
   BPY_modules_update();
 }
 
-void bpy_context_set(bContext *C, PyGILState_STATE *gilstate)
+/**
+ * Wrap `bpy_context_set` & `bpy_context_set_allow_null`.
+ *
+ * \param allow_null_context: Ideally we would phase this out,
+ * however some code uses a null context, see: `bpy_context_set_allow_null` docstring for details.
+ */
+static bool bpy_context_set_ex(bContext *C,
+                               PyGILState_STATE *gilstate,
+                               const bool allow_null_context)
 {
+  bool context_set = false;
   py_call_level++;
 
   if (gilstate) {
@@ -127,11 +139,13 @@ void bpy_context_set(bContext *C, PyGILState_STATE *gilstate)
   }
 
   if (py_call_level == 1) {
-    BPY_context_update(C);
+    if (!allow_null_context) {
+      BLI_assert_msg(C != nullptr, "bpy: Trying to set invalid nullptr context");
+    }
 
-    /* In rare situations, a nullptr context may be set. Such as when executing a XR surface region
-     * draw callback, which doesn't provide a valid context. Prevent calling #pyrna_context_init
-     * which would dereference the context to initialize flags. */
+    BPY_context_update(C);
+    context_set = true;
+
     if (C != nullptr) {
       pyrna_context_init(C);
     }
@@ -147,6 +161,18 @@ void bpy_context_set(bContext *C, PyGILState_STATE *gilstate)
     bpy_timer_count++;
 #endif
   }
+
+  return context_set;
+}
+
+bool bpy_context_set(bContext *C, PyGILState_STATE *gilstate)
+{
+  return bpy_context_set_ex(C, gilstate, false);
+}
+
+bool bpy_context_set_allow_null(bContext *C, PyGILState_STATE *gilstate)
+{
+  return bpy_context_set_ex(C, gilstate, true);
 }
 
 void bpy_context_clear(bContext *C, const PyGILState_STATE *gilstate)
@@ -167,7 +193,7 @@ void bpy_context_clear(bContext *C, const PyGILState_STATE *gilstate)
     BPY_context_set(nullptr);
 #endif
 
-    /* See previous comment regarding nullptr check in #bpy_context_set. */
+    /* See previous comment regarding null check in #bpy_context_set. */
     if (C != nullptr) {
       pyrna_context_clear(C);
     }
@@ -827,6 +853,23 @@ void BPY_modules_load_user(bContext *C)
 
   bpy_context_set(C, &gilstate);
 
+  if (!(G.f & (G_FLAG_SCRIPT_AUTOEXEC | G_FLAG_SCRIPT_AUTOEXEC_FAIL |
+               G_FLAG_SCRIPT_AUTOEXEC_FAIL_QUIET)))
+  {
+    for (Scene &scene : bmain->scenes) {
+      for (ViewLayer &view_layer : scene.view_layers) {
+        for (const FreestyleModuleConfig &module_conf : view_layer.freestyle_config.modules) {
+          if (module_conf.script) {
+            G.f |= G_FLAG_SCRIPT_AUTOEXEC_FAIL;
+            SNPRINTF_UTF8(G.autoexec_fail,
+                          RPT_("Freestyle style module '%s'"),
+                          module_conf.script->id.name + 2);
+          }
+        }
+      }
+    }
+  }
+
   for (text = static_cast<Text *>(bmain->texts.first); text;
        text = static_cast<Text *>(text->id.next))
   {
@@ -851,6 +894,7 @@ void BPY_modules_load_user(bContext *C)
       }
     }
   }
+
   bpy_context_clear(C, &gilstate);
 }
 

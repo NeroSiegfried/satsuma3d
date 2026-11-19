@@ -126,6 +126,7 @@ _km_hierarchy = [
         ('View3D Move Modal', 'EMPTY', 'WINDOW', []),
         ('View3D Zoom Modal', 'EMPTY', 'WINDOW', []),
         ('View3D Dolly Modal', 'EMPTY', 'WINDOW', []),
+        ('View3D VR Location Scouting Capture Review Modal', 'EMPTY', 'WINDOW', []),
 
         # toolbar and properties
         ('3D View Generic', 'VIEW_3D', 'WINDOW', [
@@ -243,5 +244,11 @@ _km_hierarchy = [
         ('Generic Gizmo Maybe Drag', 'EMPTY', 'WINDOW', []),
         ('Generic Gizmo Select', 'EMPTY', 'WINDOW', []),
         ('Generic Gizmo Tweak Modal Map', 'EMPTY', 'WINDOW', []),
+    ]),
+
+    ('Generic Tool: Annotate', 'EMPTY', 'WINDOW', [
+        ('Generic Tool: Annotate Line', 'EMPTY', 'WINDOW', []),
+        ('Generic Tool: Annotate Polygon', 'EMPTY', 'WINDOW', []),
+        ('Generic Tool: Annotate Eraser', 'EMPTY', 'WINDOW', []),
     ]),
 ]

@@ -15,6 +15,12 @@ $PKG_CONFIG_PATH"
   )
 endif()
 
+set(RUBBERBAND_EXTRA_OPTIONS
+  -Dauto_features=disabled
+  -Ddefault_library=static
+  -Dfft=fftw
+)
+
 if(WITH_APPLE_CROSSPLATFORM)
   if(NOT EXISTS "${MESON_APPLE_CONFIGURATION_FILE}")
     message(FATAL_ERROR "rubberband requires cross=compilation config file at: '${MESON_APPLE_CONFIGURATION_FILE}'")
@@ -26,12 +32,13 @@ else()
 endif()
 
 if(APPLE)
-  set(RUBBERBAND_PATCH ${PATCH_CMD} --verbose -p1 -d
+  set(RUBBERBAND_APPLE_PATCH &&
+    ${PATCH_CMD} --verbose -p1 -d
     ${BUILD_DIR}/rubberband/src/external_rubberband <
     ${PATCH_DIR}/rubberband_ios.diff
     )
 else()
-  set(RUBBERBAND_PATCH)
+  set(RUBBERBAND_APPLE_PATCH)
 endif()
 
 ExternalProject_Add(external_rubberband
@@ -39,15 +46,21 @@ ExternalProject_Add(external_rubberband
   DOWNLOAD_DIR ${DOWNLOAD_DIR}
   URL_HASH ${RUBBERBAND_HASH_TYPE}=${RUBBERBAND_HASH}
   PREFIX ${BUILD_DIR}/rubberband
-  PATCH_COMMAND ${RUBBERBAND_PATCH}
+
+  PATCH_COMMAND
+    ${PATCH_CMD} -p 1
+      -d ${BUILD_DIR}/rubberband/src/external_rubberband
+      -i ${PATCH_DIR}/rubberband_remove_dll_exports.diff &&
+    ${PATCH_CMD} -p 1
+      -d ${BUILD_DIR}/rubberband/src/external_rubberband
+      -i ${PATCH_DIR}/rubberband_missing_cstdlib.diff
+    ${RUBBERBAND_APPLE_PATCH}
   CONFIGURE_COMMAND ${RUBBERBAND_CONFIGURE_ENV} &&
     ${CMAKE_COMMAND} -E env ${RUBBERBAND_PKG_ENV} ${MESON} setup
       --prefix ${LIBDIR}/rubberband
       --libdir lib
       ${MESON_BUILD_TYPE}
-      -Dauto_features=disabled
-      -Ddefault_library=static
-      -Dfft=fftw
+      ${RUBBERBAND_EXTRA_OPTIONS}
       ${CROSS_COMPILE_COMMANDS}
       ${BUILD_DIR}/rubberband/src/external_rubberband-build
       ${BUILD_DIR}/rubberband/src/external_rubberband

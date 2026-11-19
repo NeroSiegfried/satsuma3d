@@ -132,11 +132,7 @@ if(NOT APPLE)
   endif()
 endif()
 include(cmake/ispc.cmake)
-if(BLENDER_PLATFORM_WINDOWS_ARM)
-  include(cmake/openpgl_windows_arm.cmake)
-else()
-  include(cmake/openpgl.cmake)
-endif()
+include(cmake/openpgl.cmake)
 # EMBREE needs to be included after `dpcpp` as it uses it for compiling with GPU support
 if(BLENDER_PLATFORM_WINDOWS_ARM)
   # WoA needs EMBREE to be built with the VS Generator + LLVM,
@@ -202,8 +198,6 @@ if(UNIX)
 endif()
 
 if(UNIX AND NOT APPLE)
-  include(cmake/libglu.cmake)
-  include(cmake/mesa.cmake)
   include(cmake/wayland_protocols.cmake)
   # Can be removed when the build-bot upgrades to v1.20.x or newer.
   include(cmake/wayland.cmake)
@@ -221,6 +215,9 @@ include(cmake/rubberband.cmake)
 include(cmake/abseil.cmake)
 include(cmake/eigen.cmake)
 include(cmake/ceres.cmake)
+include(cmake/draco.cmake)
+include(cmake/meshoptimizer.cmake)
+include(cmake/tracy.cmake)
 
 if(WITH_APPLE_CROSSPLATFORM)
   # Runtime libraries used by the iOS app. Host compilers and unsupported desktop
@@ -252,7 +249,7 @@ if(WITH_APPLE_CROSSPLATFORM)
 endif()
 
 # Keep these last.
-include(cmake/deps_html.cmake)
+include(cmake/deps_md.cmake)
 include(cmake/cve_check.cmake)
 
 if(UNIX)

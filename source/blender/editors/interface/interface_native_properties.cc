@@ -1709,7 +1709,7 @@ class Writer {
        * integer, 3 for a float drawn as some other kind of button. */
       const int precision = type == PROP_INT ? 0 :
                             ELEM(but.type, ButtonType::Num, ButtonType::NumSlider) ?
-                                                     ui_but_calc_float_precision(&but, value) :
+                                                     but_calc_float_precision(&but, value) :
                                                      3;
       node = builder.add(parent, key, [&](Buffer &buffer, NodeFields &fields) {
         common(fields);

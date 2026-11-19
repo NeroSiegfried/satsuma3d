@@ -20,6 +20,9 @@
 #include "BLI_math_vector.h"
 #include "BLI_path_utils.hh"
 #include "BLI_string.h"
+#include "BLI_string_utf8.h"
+
+#include "CLG_log.h"
 
 #include "DNA_listBase.h"
 
@@ -315,16 +318,7 @@ static float *studiolight_multilayer_convert_pass(const ImBuf *ibuf,
 
   float *new_rect = MEM_new_array_zeroed<float>(4 * size_t(ibuf->x) * size_t(ibuf->y), __func__);
 
-  IMB_buffer_float_from_float(new_rect,
-                              rect,
-                              channels,
-                              IB_PROFILE_LINEAR_RGB,
-                              IB_PROFILE_LINEAR_RGB,
-                              false,
-                              ibuf->x,
-                              ibuf->y,
-                              ibuf->x,
-                              ibuf->x);
+  IMB_buffer_float_rgba_from_float(new_rect, rect, channels, ibuf->x, ibuf->y);
 
   MEM_delete(rect);
   return new_rect;
@@ -358,7 +352,8 @@ static void studiolight_multilayer_addpass(void *base,
 static void studiolight_load_equirect_image(StudioLight *sl)
 {
   if (sl->flag & STUDIOLIGHT_EXTERNAL_FILE) {
-    ImBuf *ibuf = IMB_load_image_from_filepath(sl->filepath, IB_multilayer | IB_alphamode_ignore);
+    ImBuf *ibuf = IMB_load_image_from_filepath(sl->filepath,
+                                               ImBufFlags::MultiLayer | ImBufFlags::AlphaIgnore);
     ImBuf *specular_ibuf = nullptr;
     ImBuf *diffuse_ibuf = nullptr;
     const bool failed = (ibuf == nullptr);
@@ -450,7 +445,7 @@ static void studiolight_create_equirect_radiance_gputexture(StudioLight *sl)
         1,
         gpu::TextureFormat::SFLOAT_16_16_16_16,
         GPU_TEXTURE_USAGE_SHADER_READ,
-        ibuf->float_buffer.data);
+        ibuf->float_data());
     gpu::Texture *tex = sl->equirect_radiance_gputexture;
     GPU_texture_filter_mode(tex, true);
     GPU_texture_extend_mode(tex, GPU_SAMPLER_EXTEND_MODE_REPEAT);
@@ -465,7 +460,7 @@ static void studiolight_create_matcap_gputexture(StudioLightImage *sli)
   const size_t ibuf_pixel_count = IMB_get_pixel_count(ibuf);
   float *gpu_matcap_3components = MEM_new_array_zeroed<float>(3 * ibuf_pixel_count, __func__);
 
-  const float (*offset4)[4] = reinterpret_cast<const float (*)[4]>(ibuf->float_buffer.data);
+  const float (*offset4)[4] = reinterpret_cast<const float (*)[4]>(ibuf->float_data());
   float (*offset3)[3] = reinterpret_cast<float (*)[3]>(gpu_matcap_3components);
   for (size_t i = 0; i < ibuf_pixel_count; i++, offset4++, offset3++) {
     copy_v3_v3(*offset3, *offset4);
@@ -612,7 +607,8 @@ static StudioLight *studiolight_add_file(const char *filepath, int flag)
       BLI_path_extension_check_array(filename, imb_ext_image))
   {
     StudioLight *sl = studiolight_create(STUDIOLIGHT_EXTERNAL_FILE | flag);
-    STRNCPY(sl->name, filename);
+    const size_t name_len = STRNCPY_RLEN(sl->name, filename);
+    BLI_str_utf8_invalid_strip(sl->name, name_len);
     STRNCPY(sl->filepath, filepath);
 
     if ((flag & STUDIOLIGHT_TYPE_STUDIO) != 0) {
@@ -1027,7 +1023,8 @@ StudioLight *BKE_studiolight_create(const char *filepath,
   char filename[FILE_MAXFILE];
   BLI_path_split_file_part(filepath, filename, FILE_MAXFILE);
   STRNCPY(sl->filepath, filepath);
-  STRNCPY(sl->name, filename);
+  const size_t name_len = STRNCPY_RLEN(sl->name, filename);
+  BLI_str_utf8_invalid_strip(sl->name, name_len);
 
   memcpy(sl->light, light, sizeof(*light) * 4);
   memcpy(sl->light_ambient, light_ambient, sizeof(*light_ambient) * 3);

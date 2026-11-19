@@ -19,7 +19,7 @@ namespace blender {
 
 void BKE_viewer_path_init(ViewerPath *viewer_path)
 {
-  BLI_listbase_clear(&viewer_path->path);
+  viewer_path->path.clear_no_delete();
 }
 
 void BKE_viewer_path_clear(ViewerPath *viewer_path)
@@ -27,7 +27,7 @@ void BKE_viewer_path_clear(ViewerPath *viewer_path)
   for (ViewerPathElem &elem : viewer_path->path.items_mutable()) {
     BKE_viewer_path_elem_free(&elem);
   }
-  BLI_listbase_clear(&viewer_path->path);
+  viewer_path->path.clear_no_delete();
 }
 
 void BKE_viewer_path_copy(ViewerPath *dst, const ViewerPath *src)
@@ -115,13 +115,39 @@ void BKE_viewer_path_blend_write(BlendWriter *writer, const ViewerPath *viewer_p
         break;
       }
     }
-    BLO_write_string(writer, elem.ui_name);
+    writer->write_string(elem.ui_name);
   }
+}
+
+static size_t viewer_path_elem_struct_size(const ViewerPathElemType type)
+{
+  switch (type) {
+    case VIEWER_PATH_ELEM_TYPE_ID:
+      return sizeof(IDViewerPathElem);
+    case VIEWER_PATH_ELEM_TYPE_MODIFIER:
+      return sizeof(ModifierViewerPathElem);
+    case VIEWER_PATH_ELEM_TYPE_GROUP_NODE:
+      return sizeof(GroupNodeViewerPathElem);
+    case VIEWER_PATH_ELEM_TYPE_SIMULATION_ZONE:
+      return sizeof(SimulationZoneViewerPathElem);
+    case VIEWER_PATH_ELEM_TYPE_VIEWER_NODE:
+      return sizeof(ViewerNodeViewerPathElem);
+    case VIEWER_PATH_ELEM_TYPE_REPEAT_ZONE:
+      return sizeof(RepeatZoneViewerPathElem);
+    case VIEWER_PATH_ELEM_TYPE_FOREACH_GEOMETRY_ELEMENT_ZONE:
+      return sizeof(ForeachGeometryElementZoneViewerPathElem);
+    case VIEWER_PATH_ELEM_TYPE_EVALUATE_CLOSURE:
+      return sizeof(EvaluateClosureNodeViewerPathElem);
+  }
+  return sizeof(ViewerPathElem);
 }
 
 void BKE_viewer_path_blend_read_data(BlendDataReader *reader, ViewerPath *viewer_path)
 {
-  BLO_read_struct_list(reader, ViewerPathElem, &viewer_path->path);
+  BLO_read_struct_list_with_type_size<ViewerPathElem>(
+      reader, &viewer_path->path, [](const ViewerPathElem &elem) {
+        return viewer_path_elem_struct_size(elem.type);
+      });
   for (ViewerPathElem &elem : viewer_path->path) {
     BLO_read_string(reader, &elem.ui_name);
     switch (ViewerPathElemType(elem.type)) {
