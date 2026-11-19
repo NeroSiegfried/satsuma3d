@@ -104,7 +104,7 @@ static wmOperatorStatus add_default_keyingset_exec(bContext *C, wmOperator * /*o
   /* Call the API func, and set the active keyingset index. */
   BKE_keyingset_add(&scene->keyingsets, nullptr, nullptr, flag, keyingflag);
 
-  scene->active_keyingset = BLI_listbase_count(&scene->keyingsets);
+  scene->active_keyingset = scene->keyingsets.count();
 
   WM_event_add_notifier(C, NC_SCENE | ND_KEYINGSET, nullptr);
 
@@ -191,7 +191,7 @@ static wmOperatorStatus add_empty_ks_path_exec(bContext *C, wmOperator *op)
   /* Don't use the API method for this, since that checks on values... */
   KS_Path *keyingset_path = MEM_new<KS_Path>("KeyingSetPath Empty");
   BLI_addtail(&keyingset->paths, keyingset_path);
-  keyingset->active_path = BLI_listbase_count(&keyingset->paths);
+  keyingset->active_path = keyingset->paths.count();
 
   keyingset_path->groupmode = KSP_GROUP_KSNAME; /* XXX? */
   keyingset_path->idtype = ID_OB;
@@ -263,7 +263,8 @@ static wmOperatorStatus add_keyingset_button_exec(bContext *C, wmOperator *op)
 {
   PropertyRNA *prop = nullptr;
   PointerRNA ptr = {};
-  int index = 0, pflag = 0;
+  int index = 0;
+  eKSP_Settings pflag{};
 
   if (!ui::context_active_but_prop_get(C, &ptr, &prop, &index)) {
     /* Pass event on if no active button found. */
@@ -273,31 +274,34 @@ static wmOperatorStatus add_keyingset_button_exec(bContext *C, wmOperator *op)
   /* Verify the Keying Set to use:
    * - use the active one for now (more control over this can be added later)
    * - add a new one if it doesn't exist
+   * - only add keying set when this operation is run on top of an animatable property
    */
-  KeyingSet *keyingset = nullptr;
-  Scene *scene = CTX_data_scene(C);
-  if (scene->active_keyingset == 0) {
-    /* Validate flags
-     * - absolute KeyingSets should be created by default
-     */
-    const eKS_Settings flag = KEYINGSET_ABSOLUTE;
+  const auto get_or_create_keyingset = [&]() -> KeyingSet * {
+    KeyingSet *keyingset = nullptr;
+    Scene *scene = CTX_data_scene(C);
+    if (scene->active_keyingset == 0) {
+      /* Validate flags
+       * - absolute KeyingSets should be created by default
+       */
+      const eKS_Settings flag = KEYINGSET_ABSOLUTE;
 
-    const eInsertKeyFlags keyingflag = animrig::get_keyframing_flags(scene);
+      const eInsertKeyFlags keyingflag = animrig::get_keyframing_flags(scene);
 
-    /* Call the API func, and set the active keyingset index. */
-    keyingset = BKE_keyingset_add(
-        &scene->keyingsets, "ButtonKeyingSet", "Button Keying Set", flag, keyingflag);
+      /* Call the API func, and set the active keyingset index. */
+      keyingset = BKE_keyingset_add(
+          &scene->keyingsets, "ButtonKeyingSet", "Button Keying Set", flag, keyingflag);
 
-    scene->active_keyingset = BLI_listbase_count(&scene->keyingsets);
-  }
-  else if (scene->active_keyingset < 0) {
-    BKE_report(op->reports, RPT_ERROR, "Cannot add property to built in keying set");
-    return OPERATOR_CANCELLED;
-  }
-  else {
-    keyingset = static_cast<KeyingSet *>(
-        BLI_findlink(&scene->keyingsets, scene->active_keyingset - 1));
-  }
+      scene->active_keyingset = scene->keyingsets.count();
+    }
+    else if (scene->active_keyingset < 0) {
+      return nullptr;
+    }
+    else {
+      keyingset = static_cast<KeyingSet *>(
+          BLI_findlink(&scene->keyingsets, scene->active_keyingset - 1));
+    }
+    return keyingset;
+  };
 
   /* Check if property is able to be added. */
   const bool all = RNA_boolean_get(op->ptr, "all");
@@ -314,19 +318,22 @@ static wmOperatorStatus add_keyingset_button_exec(bContext *C, wmOperator *op)
         index = 0;
       }
 
+      KeyingSet *keyingset = get_or_create_keyingset();
+      if (!keyingset) {
+        BKE_report(op->reports, RPT_ERROR, "Cannot add property to built in keying set");
+        return OPERATOR_CANCELLED;
+      }
+
       /* Add path to this setting. */
       BKE_keyingset_add_path(
           keyingset, ptr.owner_id, nullptr, path->c_str(), index, pflag, KSP_GROUP_KSNAME);
-      keyingset->active_path = BLI_listbase_count(&keyingset->paths);
+      keyingset->active_path = keyingset->paths.count();
+
+      WM_event_add_notifier(C, NC_SCENE | ND_KEYINGSET, nullptr);
+      /* Show notification/report header, so that users notice that something changed. */
+      BKE_reportf(op->reports, RPT_INFO, "Property added to Keying Set: '%s'", keyingset->name);
       changed = true;
     }
-  }
-
-  if (changed) {
-    WM_event_add_notifier(C, NC_SCENE | ND_KEYINGSET, nullptr);
-
-    /* Show notification/report header, so that users notice that something changed. */
-    BKE_reportf(op->reports, RPT_INFO, "Property added to Keying Set: '%s'", keyingset->name);
   }
 
   return (changed) ? OPERATOR_FINISHED : OPERATOR_CANCELLED;

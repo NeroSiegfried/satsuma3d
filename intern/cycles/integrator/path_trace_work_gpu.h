@@ -71,11 +71,13 @@ class PathTraceWorkGPU : public PathTraceWork {
   bool enqueue_path_iteration();
   void enqueue_path_iteration(DeviceKernel kernel, const int num_paths_limit = INT_MAX);
 
+  bool update_queue_counter_and_cache();
+
   void compute_queued_paths(DeviceKernel kernel, DeviceKernel queued_kernel);
   void compute_sorted_queued_paths(DeviceKernel queued_kernel, const int num_paths_limit);
 
   void compact_main_paths(const int num_active_paths);
-  void compact_shadow_paths();
+  void compact_shadow_paths(const bool force = false);
   void compact_paths(const int num_active_paths,
                      const int max_active_path_index,
                      DeviceKernel terminated_paths_kernel,
@@ -135,7 +137,6 @@ class PathTraceWorkGPU : public PathTraceWork {
   /* Shader sorting. */
   device_vector<int> integrator_shader_sort_counter_;
   device_vector<int> integrator_shader_raytrace_sort_counter_;
-  device_vector<int> integrator_shader_mnee_sort_counter_;
   device_vector<int> integrator_shader_sort_prefix_sum_;
   device_vector<int> integrator_shader_sort_partition_key_offsets_;
   /* Path split. */

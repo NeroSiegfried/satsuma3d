@@ -37,13 +37,76 @@ static bool gpencil_modifier_type_valid(const int type)
   return type > 0 && type < NUM_GREASEPENCIL_MODIFIER_TYPES;
 }
 
+static size_t gpencil_modifier_struct_size(const GpencilModifierType type)
+{
+  switch (type) {
+    case eGpencilModifierType_None:
+      return sizeof(GpencilModifierData);
+    case eGpencilModifierType_Noise:
+      return sizeof(NoiseGpencilModifierData);
+    case eGpencilModifierType_Subdiv:
+      return sizeof(SubdivGpencilModifierData);
+    case eGpencilModifierType_Thick:
+      return sizeof(ThickGpencilModifierData);
+    case eGpencilModifierType_Tint:
+      return sizeof(TintGpencilModifierData);
+    case eGpencilModifierType_Array:
+      return sizeof(ArrayGpencilModifierData);
+    case eGpencilModifierType_Build:
+      return sizeof(BuildGpencilModifierData);
+    case eGpencilModifierType_Opacity:
+      return sizeof(OpacityGpencilModifierData);
+    case eGpencilModifierType_Color:
+      return sizeof(ColorGpencilModifierData);
+    case eGpencilModifierType_Lattice:
+      return sizeof(LatticeGpencilModifierData);
+    case eGpencilModifierType_Simplify:
+      return sizeof(SimplifyGpencilModifierData);
+    case eGpencilModifierType_Smooth:
+      return sizeof(SmoothGpencilModifierData);
+    case eGpencilModifierType_Hook:
+      return sizeof(HookGpencilModifierData);
+    case eGpencilModifierType_Offset:
+      return sizeof(OffsetGpencilModifierData);
+    case eGpencilModifierType_Mirror:
+      return sizeof(MirrorGpencilModifierData);
+    case eGpencilModifierType_Armature:
+      return sizeof(ArmatureGpencilModifierData);
+    case eGpencilModifierType_Time:
+      return sizeof(TimeGpencilModifierData);
+    case eGpencilModifierType_Multiply:
+      return sizeof(MultiplyGpencilModifierData);
+    case eGpencilModifierType_Texture:
+      return sizeof(TextureGpencilModifierData);
+    case eGpencilModifierType_Lineart:
+      return sizeof(LineartGpencilModifierData);
+    case eGpencilModifierType_Length:
+      return sizeof(LengthGpencilModifierData);
+    case eGpencilModifierType_WeightProximity:
+      return sizeof(WeightProxGpencilModifierData);
+    case eGpencilModifierType_Dash:
+      return sizeof(DashGpencilModifierData);
+    case eGpencilModifierType_WeightAngle:
+      return sizeof(WeightAngleGpencilModifierData);
+    case eGpencilModifierType_Shrinkwrap:
+      return sizeof(ShrinkwrapGpencilModifierData);
+    case eGpencilModifierType_Envelope:
+      return sizeof(EnvelopeGpencilModifierData);
+    case eGpencilModifierType_Outline:
+      return sizeof(OutlineGpencilModifierData);
+    case NUM_GREASEPENCIL_MODIFIER_TYPES:
+      break;
+  }
+  return sizeof(GpencilModifierData);
+}
+
 /**
  * Free internal modifier data variables, this function should
  * not free the md variable itself.
  */
 static void gpencil_modifier_free_data(GpencilModifierData *md)
 {
-  switch (GpencilModifierType(md->type)) {
+  switch (md->type) {
     case eGpencilModifierType_Noise: {
       NoiseGpencilModifierData *gpmd = reinterpret_cast<NoiseGpencilModifierData *>(md);
 
@@ -167,7 +230,7 @@ static void gpencil_modifier_foreach_ID_link(GpencilModifierData *md,
                                              GreasePencilIDWalkFunc walk,
                                              void *user_data)
 {
-  switch (GpencilModifierType(md->type)) {
+  switch (md->type) {
     case eGpencilModifierType_None: {
       break;
     }
@@ -396,14 +459,17 @@ void BKE_gpencil_modifier_blend_read_data(BlendDataReader *reader,
                                           ListBaseT<GpencilModifierData> *lb,
                                           Object *ob)
 {
-  BLO_read_struct_list(reader, GpencilModifierData, lb);
+  BLO_read_struct_list_with_type_size<GpencilModifierData>(
+      reader, lb, [](const GpencilModifierData &md) {
+        return gpencil_modifier_struct_size(md.type);
+      });
 
   for (GpencilModifierData &md : *lb) {
     md.error = nullptr;
 
     /* if modifiers disappear, or for upward compatibility */
     if (!gpencil_modifier_type_valid(md.type)) {
-      md.type = eModifierType_None;
+      md.type = eGpencilModifierType_None;
     }
 
     /* If linking from a library, clear 'local' library override flag. */
@@ -478,16 +544,14 @@ void BKE_gpencil_modifier_blend_read_data(BlendDataReader *reader,
     }
     else if (md.type == eGpencilModifierType_Dash) {
       DashGpencilModifierData *gpmd = reinterpret_cast<DashGpencilModifierData *>(&md);
-      BLO_read_struct_array(
-          reader, DashGpencilModifierSegment, gpmd->segments_len, &gpmd->segments);
+      BLO_read_array_and_validate_size(reader, &gpmd->segments, &gpmd->segments_len);
       for (int i = 0; i < gpmd->segments_len; i++) {
         gpmd->segments[i].dmd = gpmd;
       }
     }
     else if (md.type == eGpencilModifierType_Time) {
       TimeGpencilModifierData *gpmd = reinterpret_cast<TimeGpencilModifierData *>(&md);
-      BLO_read_struct_array(
-          reader, TimeGpencilModifierSegment, gpmd->segments_len, &gpmd->segments);
+      BLO_read_array_and_validate_size(reader, &gpmd->segments, &gpmd->segments_len);
       for (int i = 0; i < gpmd->segments_len; i++) {
         gpmd->segments[i].gpmd = gpmd;
       }
