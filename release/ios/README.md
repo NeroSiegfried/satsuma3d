@@ -27,6 +27,36 @@ a separate host-tool build directory, and set `LIBDIR` to the rebuilt iOS
 libraries. Keep device and simulator library/build directories separate: both
 use ARM64, but their binaries are not interchangeable.
 
+## Configure a New iOS Build Folder (ROUND7 U1 B2)
+
+One command configures an empty build folder from the source and the iOS library folder alone
+(Xcode, Homebrew's CMake 4; no cache hints, no team, no signing):
+
+    cmake -G Xcode -S <checkout> -B <new build folder> -DCMAKE_SYSTEM_NAME=iOS \
+      -DWITH_APPLE_CROSSPLATFORM=ON -DAPPLE_TARGET_DEVICE=ios -DIOS_MIN_DEPLOYMENT_TARGET=27.0 \
+      -DLIBDIR=<iOS library folder> -DWITH_OPENAL=OFF -DIOS_THUMBNAIL_EXTENSION=OFF
+
+and builds unsigned with
+
+    xcodebuild -project <new build folder>/Blender.xcodeproj -target blender -configuration Release \
+      -sdk iphoneos CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+
+What makes that enough:
+
+- The library folder is one of the iOS find roots (`platform_apple.cmake`), so every library is
+  found under it; CMake 4's iOS platform otherwise re-roots every path into the SDK and an empty
+  folder finds none (5.2 and later also find OpenColorIO only by its CMake package, which this
+  finds).
+- Draco, meshoptimizer, KTX, Jolt and OpenTimelineIO default to off for the iPad
+  (`WITH_APPLE_CROSSPLATFORM`; ROUND7 R7-13): its set has none of them yet.
+- The host tools (`makesdna`, `makesrna`, `datatoc`, `msgfmt`, `shader_tool`) are built from this
+  source into `<build folder>/build_darwin_tools` by default, never into a folder another build
+  shares; `CROSSCOMPILE_TOOLDIR` still overrides it.
+
+`release/ios/check_library_set.py --libdir <iOS library folder>` says whether that folder is the set
+this source records (`library_set.txt`); a build from a set that is not is for a look on a device
+only, and `build_testflight.sh` refuses it.
+
 ## TestFlight Distribution
 
 The main app requests Increased Memory Limit and Extended Virtual Addressing for

@@ -76,7 +76,10 @@ if(WITH_APPLE_CROSSPLATFORM)
 
   # Run host build process to ensure host tools are up to date. (creating build_darwin_tools folder)
   # NOTE: ENV command used to isolate environment, as running inside Xcode otherhwise causes Cflags to be inherited.
-  set(CROSSCOMPILE_TOOLDIR "${CMAKE_SOURCE_DIR}/../build_ios/build_darwin_tools/${CMAKE_BUILD_TYPE}"
+  # Inside this build folder by default, so that a build folder never shares tools built from
+  # another source: a folder beside the checkout could hold an older release's makesdna and
+  # makesrna, or another build's (ROUND7 U1 B2).
+  set(CROSSCOMPILE_TOOLDIR "${CMAKE_BINARY_DIR}/build_darwin_tools/${CMAKE_BUILD_TYPE}"
     CACHE PATH "Directory for macOS tools used when cross-compiling Blender")
   # Override the defines that are used for building Blender (make sure they come after CMAKE_ARGS)
   set(CMAKE_TOOLS_ARGS "${CMAKE_ARGS} -DWITH_CROSSCOMPILED_TOOLS=ON -DAPPLE_TARGET_DEVICE=macos ${CROSSCOMPILE_C_FLAGS} ${CROSSCOMPILE_CXX_FLAGS}")
@@ -191,6 +194,10 @@ if(WITH_APPLE_CROSSPLATFORM)
   if(NOT EXISTS "${LIBDIR}/python/")
     message(FATAL_ERROR "IOS build requires pre-compiled libs at: '${LIBDIR}'")
   endif()
+  # The iOS platform finds only under its roots (the SDK's), re-rooting every other path, so the
+  # libraries' own folders are a root too: a path under one is searched as it is. Without this an
+  # empty build folder finds none of them (CMake 4; ROUND7 U1 B2).
+  list(APPEND CMAKE_FIND_ROOT_PATH "${LIBDIR}")
 else()
   if(NOT EXISTS "${LIBDIR}/python/")
     message(FATAL_ERROR "Mac OSX requires pre-compiled libs at: '${LIBDIR}'")

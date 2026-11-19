@@ -558,9 +558,16 @@ else()
 endif()
 
 # Compression
-option(WITH_DRACO "Enable Draco mesh compression library (used by the glTF add-on)" ON)
-option(WITH_MESHOPTIMIZER "Enable meshoptimizer compression library (used by the glTF add-on)" ON)
-option(WITH_KTX "Enable KTX texture support (used by the glTF add-on)" ON)
+# The iPad's library set has none of Draco, meshoptimizer, KTX, Jolt and OpenTimelineIO yet, and the
+# glTF bridges are loadable modules the iPad cannot sign as such: off there by default (ROUND7 R7-13).
+if(WITH_APPLE_CROSSPLATFORM)
+  set(_default_with_new_libraries OFF)
+else()
+  set(_default_with_new_libraries ON)
+endif()
+option(WITH_DRACO "Enable Draco mesh compression library (used by the glTF add-on)" ${_default_with_new_libraries})
+option(WITH_MESHOPTIMIZER "Enable meshoptimizer compression library (used by the glTF add-on)" ${_default_with_new_libraries})
+option(WITH_KTX "Enable KTX texture support (used by the glTF add-on)" ${_default_with_new_libraries})
 
 # Camera/motion tracking
 option(WITH_LIBMV "Enable Libmv structure from motion library" ON)
@@ -575,10 +582,10 @@ mark_as_advanced(WITH_SYSTEM_GLOG)
 option(WITH_FREESTYLE "Enable Freestyle (advanced edges rendering)" ON)
 
 # Jolt Physics
-option(WITH_JOLT "Enable the Jolt Physics library" ON)
+option(WITH_JOLT "Enable the Jolt Physics library" ${_default_with_new_libraries})
 
 # OpenTimelineIO
-option(WITH_OPENTIMELINEIO "Enable Video Sequencer OpenTimelineIO support" ON)
+option(WITH_OPENTIMELINEIO "Enable Video Sequencer OpenTimelineIO support" ${_default_with_new_libraries})
 
 # Libraries.
 if(UNIX AND NOT APPLE)
