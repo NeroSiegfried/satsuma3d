@@ -885,6 +885,7 @@ Provided by SIL’s Non-Roman Script Initiative. Contact us at nrsi@sil.org.
 | [DPC++](https://github.com/intel/llvm#oneapi-dpc-compiler) | v7.1.0 | `Copyright (C) 2021-2026 Intel Corporation` |
 | [Draco](https://google.github.io/draco/) | 1.5.7 | `Copyright 2022 The Draco Authors.` |
 | [Embree](https://github.com/RenderKit/embree) | 4.4.1 | `Copyright 2009-2024 Intel Corporation` |
+| [Flatbuffers](https://github.com/google/flatbuffers) | 25.2.10 | `Copyright 2014 Google Inc.` |
 | [HIP Extension Wrangler Library (HIPEW)](https://projects.blender.org/blender/blender.git) | N/A | `Copyright 2011-2023 Blender Foundation` |
 | [Icdloader](https://github.com/KhronosGroup/OpenCL-ICD-Loader) | v2025.07.22 | ` Copyright (c) 2020 The Khronos Group Inc.` |
 | [Igc Llvm](https://github.com/llvm/llvm-project/)¹ | llvmorg-16. | `Copyright (c) 2003-2019 University of Illinois at Urbana-Champaign. All rights reserved.` |
