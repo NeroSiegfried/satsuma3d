@@ -268,12 +268,15 @@ struct NativeTouchAnswer {
 bool WM_native_ui_touch_at(const void *ghost_window, int x, int y, NativeTouchAnswer *r_answer);
 /**
  * Where a check script finds a place to touch (ROUND5 13B, check 3): the centre of the region
- * \a where (as #NativeTouchAnswer::where names it) with \a button_type -1, or of its first (or
- * \a last) button of that #ButtonType, in the GHOST window's client pixels. False when there is
- * none.
+ * \a where (as #NativeTouchAnswer::where names it) with no \a button_type (nullptr or empty), or of
+ * its first (or \a last) button of that type, named as #ui::touch_button_type_name names it
+ * (`Num`, `Tab`, `PanelHeader`), in the GHOST window's client pixels. False when there is none.
  */
-bool WM_native_ui_touch_find(
-    const void *ghost_window, const char *where, int button_type, bool last, int r_client_xy[2]);
+bool WM_native_ui_touch_find(const void *ghost_window,
+                             const char *where,
+                             const char *button_type,
+                             bool last,
+                             int r_client_xy[2]);
 /** Whether a pointer hovers over the navigation gizmo, which then grows its axes. */
 bool WM_native_ui_navigation_hover_active();
 /** Redraw the navigation gizmo while its axes animate. */

@@ -1878,8 +1878,11 @@ if TOUCH is not None:
     TOUCH.restype = ctypes.c_bool
     TOUCH.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_int), ctypes.c_char_p, ctypes.c_int]
     lib.WM_native_ui_touch_map_text.restype = ctypes.c_void_p
-# `ButtonType`'s values (UI_interface_c.hh): the ones the scenario looks for.
-BUTTON_NUM, BUTTON_TAB = 6, 16
+    lib.WM_native_ui_touch_button_type_name.restype = ctypes.c_char_p
+    lib.WM_native_ui_touch_button_type_name.argtypes = [ctypes.c_int]
+# `ButtonType`'s names (UI_interface_c.hh) as the map gives them: the ones the scenario looks for.
+# By name, never by number: 5.2's `TextBox` moved every type after `Text` by one (ROUND7 U1 A1).
+BUTTON_NUM, BUTTON_TAB, PANEL_HEADER = "Num", "Tab", "PanelHeader"
 TOUCH_KINDS = {0: "nothing", 1: "3D View", 2: "canvas", 3: "interface", 4: "navigation"}
 TOUCH_TAKES = {0: "none", 1: "x", 2: "y", 3: "both"}
 
@@ -1891,7 +1894,8 @@ def _touch(x, y):
     found = TOUCH(int(x), int(y), values, where, 40)
     return {"at": [int(x), int(y)], "found": bool(found), "kind": TOUCH_KINDS.get(values[0], values[0]),
             "part": values[1], "scroll_x": bool(values[2]), "scroll_y": bool(values[3]),
-            "takes": TOUCH_TAKES.get(values[4], values[4]), "button_type": values[5],
+            "takes": TOUCH_TAKES.get(values[4], values[4]),
+            "button_type": lib.WM_native_ui_touch_button_type_name(values[5]).decode(),
             "where": where.value.decode()}
 
 
@@ -1939,7 +1943,7 @@ def tick_touch():
             return 0.5
         rows = _touch_map()
         zones = {where: rect for where, kind, _takes, rect in rows if kind == "zone"}
-        buttons = [(where, int(kind), takes, rect) for where, kind, takes, rect in rows if kind != "zone"]
+        buttons = [(where, kind, takes, rect) for where, kind, takes, rect in rows if kind != "zone"]
         problems = report.setdefault("problems", [])
         cases = report.setdefault("cases", {})
 
@@ -1968,7 +1972,7 @@ def tick_touch():
                 problems.append("no number field in Properties' map")
             else:
                 expect("a number field (Properties)", _centre(numbers[0]), "interface", takes="x")
-            headers = [rect for where, kind, _k, rect in buttons if where == "PROPERTIES WINDOW" and kind == -2]
+            headers = [rect for where, kind, _k, rect in buttons if where == "PROPERTIES WINDOW" and kind == PANEL_HEADER]
             if not headers:
                 problems.append("no panel header in Properties' map")
             else:

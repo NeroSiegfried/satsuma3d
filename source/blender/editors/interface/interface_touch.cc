@@ -20,6 +20,8 @@
 
 #include "BKE_screen.hh"
 
+#include "UI_touch.hh"
+
 #include "interface_intern.hh"
 
 namespace blender::ui {
@@ -101,6 +103,118 @@ TouchTakes button_type_touch_takes(const ButtonType type, const bool draggable)
   }
   BLI_assert_unreachable();
   return TouchTakes::None;
+}
+
+const char *touch_button_type_name(const int type)
+{
+  if (type == TOUCH_PANEL_HEADER) {
+    return "PanelHeader";
+  }
+  if (type < int(ButtonType::But) || type > int(ButtonType::ViewItem)) {
+    return nullptr;
+  }
+  /* Closed, as above: a new button type fails the build until it has its name. */
+  switch (ButtonType(type)) {
+    case ButtonType::But:
+      return "But";
+    case ButtonType::Row:
+      return "Row";
+    case ButtonType::Text:
+      return "Text";
+    case ButtonType::TextBox:
+      return "TextBox";
+    case ButtonType::Menu:
+      return "Menu";
+    case ButtonType::ButMenu:
+      return "ButMenu";
+    case ButtonType::Num:
+      return "Num";
+    case ButtonType::NumSlider:
+      return "NumSlider";
+    case ButtonType::Toggle:
+      return "Toggle";
+    case ButtonType::ToggleN:
+      return "ToggleN";
+    case ButtonType::IconToggle:
+      return "IconToggle";
+    case ButtonType::IconToggleN:
+      return "IconToggleN";
+    case ButtonType::ButToggle:
+      return "ButToggle";
+    case ButtonType::Checkbox:
+      return "Checkbox";
+    case ButtonType::CheckboxN:
+      return "CheckboxN";
+    case ButtonType::Color:
+      return "Color";
+    case ButtonType::Tab:
+      return "Tab";
+    case ButtonType::Popover:
+      return "Popover";
+    case ButtonType::Scroll:
+      return "Scroll";
+    case ButtonType::Block:
+      return "Block";
+    case ButtonType::Label:
+      return "Label";
+    case ButtonType::KeyEvent:
+      return "KeyEvent";
+    case ButtonType::HsvCube:
+      return "HsvCube";
+    case ButtonType::Pulldown:
+      return "Pulldown";
+    case ButtonType::Roundbox:
+      return "Roundbox";
+    case ButtonType::ColorBand:
+      return "ColorBand";
+    case ButtonType::Unitvec:
+      return "Unitvec";
+    case ButtonType::Curve:
+      return "Curve";
+    case ButtonType::CurveProfile:
+      return "CurveProfile";
+    case ButtonType::ListBox:
+      return "ListBox";
+    case ButtonType::ListRow:
+      return "ListRow";
+    case ButtonType::HsvCircle:
+      return "HsvCircle";
+    case ButtonType::TrackPreview:
+      return "TrackPreview";
+    case ButtonType::SearchMenu:
+      return "SearchMenu";
+    case ButtonType::Extra:
+      return "Extra";
+    case ButtonType::PreviewTile:
+      return "PreviewTile";
+    case ButtonType::HotkeyEvent:
+      return "HotkeyEvent";
+    case ButtonType::Image:
+      return "Image";
+    case ButtonType::Histogram:
+      return "Histogram";
+    case ButtonType::Waveform:
+      return "Waveform";
+    case ButtonType::Vectorscope:
+      return "Vectorscope";
+    case ButtonType::Progress:
+      return "Progress";
+    case ButtonType::NodeSocket:
+      return "NodeSocket";
+    case ButtonType::Sepr:
+      return "Sepr";
+    case ButtonType::SeprLine:
+      return "SeprLine";
+    case ButtonType::SeprSpacer:
+      return "SeprSpacer";
+    case ButtonType::Grip:
+      return "Grip";
+    case ButtonType::Decorator:
+      return "Decorator";
+    case ButtonType::ViewItem:
+      return "ViewItem";
+  }
+  return nullptr;
 }
 
 #if defined(__clang__)

@@ -478,13 +478,19 @@ enum ShellSnapshots {
       case "touch":
         var parts = step.split(separator: " ").map(String.init)
         /* `@<WHERE>[#<button type>[:last]]` in place of `<x> <y>`: the place Blender's map has, with
-         * `+` for the space in its name (`@TOPBAR+HEADER#16:last`, `@PROPERTIES+WINDOW#6`). */
+         * `+` for the space in its name (`@TOPBAR+HEADER#Tab:last`, `@PROPERTIES+WINDOW#Num`). The
+         * type by its name in `UI_interface_c.hh`, or `PanelHeader`; a number is refused, as
+         * upstream renumbers the types (ROUND7 U1 A1). */
         if let place = parts.first, place.hasPrefix("@"), let window = ShellModel.current?.window {
           let spec = place.dropFirst().split(separator: "#", maxSplits: 1).map(String.init)
           let kind = spec.count > 1 ? spec[1].split(separator: ":").map(String.init) : []
           var found = CGPoint.zero
           let region = spec[0].replacingOccurrences(of: "+", with: " ")
-          guard wm_apple_ios_window_touch_find(window, region, Int32(kind.first ?? "") ?? -1,
+          if let type = kind.first, Int(type) != nil {
+            WM_native_ui_log("snapshot", "touch \(step): button type \(type) is a number; name it (Num, Tab, PanelHeader)")
+            break
+          }
+          guard wm_apple_ios_window_touch_find(window, region, kind.first,
                                                kind.last == "last", &found) else {
             WM_native_ui_log("snapshot", "touch \(step): \(place) not found")
             break

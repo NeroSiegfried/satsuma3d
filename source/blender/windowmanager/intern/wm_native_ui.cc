@@ -100,6 +100,7 @@
 #include "RNA_prototypes.hh"
 #include "UI_interface_c.hh"
 #include "UI_resources.hh"
+#include "UI_touch.hh"
 #include "UI_view2d.hh"
 
 #ifdef WITH_PYTHON
@@ -6842,7 +6843,7 @@ bool WM_native_ui_touch_at(const void *ghost_window,
 
 bool WM_native_ui_touch_find(const void *ghost_window,
                              const char *where,
-                             const int button_type,
+                             const char *button_type,
                              const bool last,
                              int r_client_xy[2])
 {
@@ -6857,14 +6858,15 @@ bool WM_native_ui_touch_find(const void *ghost_window,
     }
     pixel_size = zone.pixel_size;
     height = zone.window_height;
-    if (button_type < 0) {
+    if (button_type == nullptr || button_type[0] == '\0') {
       xy[0] = BLI_rcti_cent_x(&zone.rect);
       xy[1] = BLI_rcti_cent_y(&zone.rect);
       found = true;
       break;
     }
     for (const ui::TouchButton &button : zone.buttons) {
-      if (button.type == button_type) {
+      const char *name = ui::touch_button_type_name(button.type);
+      if (name && STREQ(name, button_type)) {
         xy[0] = BLI_rcti_cent_x(&button.rect);
         xy[1] = BLI_rcti_cent_y(&button.rect);
         found = true;
@@ -6910,6 +6912,14 @@ extern "C" bool WM_native_ui_touch_query(const int x,
   r_values[5] = answer.button_type;
   BLI_strncpy(r_where, answer.where, size_t(where_size));
   return found;
+}
+
+/** The name of a button type the touch question gives, for the harness's report (ROUND7 U1 A1):
+ * `Num`, `PanelHeader`; an empty text for none. */
+extern "C" const char *WM_native_ui_touch_button_type_name(const int type)
+{
+  const char *name = ui::touch_button_type_name(type);
+  return name ? name : "";
 }
 
 /**
@@ -6985,7 +6995,8 @@ extern "C" void WM_native_ui_test_simulate_finger(const float point_pixels)
 
 /**
  * Every interactive button of the first window's map, as lines `<where>|<type>|<takes>|xmin ymin
- * xmax ymax`, for the harness to find a number field or a panel's place (ROUND5 13A, check 2).
+ * xmax ymax`, for the harness to find a number field or a panel's place (ROUND5 13A, check 2). The
+ * type by its name (#ui::touch_button_type_name), never its number (ROUND7 U1 A1).
  * The text is the caller's to free with `free`.
  */
 extern "C" char *WM_native_ui_touch_map_text()
@@ -6997,7 +7008,8 @@ extern "C" char *WM_native_ui_touch_map_text()
             std::to_string(zone.rect.xmin) + " " + std::to_string(zone.rect.ymin) + " " +
             std::to_string(zone.rect.xmax) + " " + std::to_string(zone.rect.ymax) + "\n";
     for (const ui::TouchButton &button : zone.buttons) {
-      text += zone.where + "|" + std::to_string(int(button.type)) + "|" +
+      const char *type_name = ui::touch_button_type_name(button.type);
+      text += zone.where + "|" + (type_name ? type_name : "?") + "|" +
               ui::touch_takes_name(button.takes) + "|" + std::to_string(button.rect.xmin) + " " +
               std::to_string(button.rect.ymin) + " " + std::to_string(button.rect.xmax) + " " +
               std::to_string(button.rect.ymax) + "\n";

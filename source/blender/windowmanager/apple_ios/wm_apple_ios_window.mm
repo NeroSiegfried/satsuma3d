@@ -296,7 +296,7 @@ extern "C" bool wm_apple_ios_window_script_touch(void *window, const int phase, 
 }
 
 extern "C" bool wm_apple_ios_window_touch_find(
-    void *window, const char *where, const int button_type, const bool last, CGPoint *r_point)
+    void *window, const char *where, const char *button_type, const bool last, CGPoint *r_point)
 {
   int client[2];
   if (!window || !blender::WM_native_ui_touch_find(GHOST_ios_window_handle(ghost_window(window)),

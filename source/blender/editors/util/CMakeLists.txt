@@ -102,6 +102,7 @@ set(SRC
   ../include/UI_interface_types.hh
   ../include/UI_resources.hh
   ../include/UI_string_search.hh
+  ../include/UI_touch.hh
   ../include/UI_tree_view.hh
   ../include/UI_view2d.hh
 )

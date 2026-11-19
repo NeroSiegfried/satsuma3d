@@ -87,11 +87,12 @@ void wm_apple_ios_window_hold_took_touch(void *_Nullable window);
  * second finger lands. */
 bool wm_apple_ios_window_script_tool_finger(void *_Nullable window, int phase, CGPoint point);
 /** Where a check script finds a place to touch (ROUND5 13B): the centre of the region \a where
- * (`TOPBAR HEADER`, `PROPERTIES WINDOW`) with \a button_type -1, or of its first (\a last: last)
- * button of that `ButtonType`, in the window's points. False when there is none. */
+ * (`TOPBAR HEADER`, `PROPERTIES WINDOW`) with no \a button_type, or of its first (\a last: last)
+ * button of that type, by name (`Num`, `Tab`, `PanelHeader`; ROUND7 U1 A1), in the window's
+ * points. False when there is none. */
 bool wm_apple_ios_window_touch_find(void *_Nullable window,
                                     const char *_Nonnull where,
-                                    int button_type,
+                                    const char *_Nullable button_type,
                                     bool last,
                                     CGPoint *_Nonnull r_point);
 /** What Blender says is under \a point, in the window's points (ROUND5 13A), for the log. */
