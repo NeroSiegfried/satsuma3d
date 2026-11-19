@@ -270,8 +270,11 @@ ConcurrentStatesParams MetalDeviceQueue::concurrent_states_params() const
 
 #  ifdef WITH_APPLE_CROSSPLATFORM
   /* Return minimal default working set.
-   * TODO: Tune based on device and runtime status on iOS. */
-  return state_count;
+   * TODO: Tune based on device and runtime status on iOS.
+   * 5.3 returns parameters instead of a count: the baseline, fixed (ROUND7 trial). */
+  params.min = params.baseline;
+  params.max = params.baseline;
+  return params;
 #  endif
 
   /* Increasing the state count doesn't notably benefit M1-family systems. */

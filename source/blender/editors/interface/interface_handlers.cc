@@ -4038,7 +4038,7 @@ static void textedit_end(bContext *C, Button *but, HandleButtonData *data)
    */
   /* Null when a hardware keyboard edited the text through Blender's own events. */
   if (but && keyboard_string) {
-    ui_textedit_string_set(but, but->active->text_edit, keyboard_string);
+    textedit_string_set(but, but->active->text_edit, keyboard_string);
   }
 #endif
 
@@ -4550,7 +4550,7 @@ static int do_but_textedit(
           const char *keyboard_string = GHOST_ISystem::getSystem()->getKeyboardInput(
               static_cast<GHOST_IWindow *>(win->runtime->ghostwin));
           if (but->active->text_edit.edit_string) {
-            ui_textedit_string_set(but, but->active->text_edit, keyboard_string);
+            textedit_string_set(but, but->active->text_edit, keyboard_string);
           }
           changed = true;
           update = true;

@@ -215,7 +215,7 @@ void finger_drag_begin(bContext *C, wmWindow *win, Finger &finger, Object *ob)
 
   Scene *scene = WM_window_get_active_scene(win);
   ViewLayer *view_layer = WM_window_get_active_view_layer(win);
-  BKE_view_layer_synced_ensure(scene, view_layer);
+  BKE_view_layer_synced_ensure(*CTX_data_main(C), scene, view_layer);
   Base *base = BKE_view_layer_base_find(view_layer, ob);
   if (base == nullptr) {
     return;
@@ -228,7 +228,7 @@ void finger_drag_begin(bContext *C, wmWindow *win, Finger &finger, Object *ob)
   ARegion *region = viewport_region_at(win, finger.start_xy, &area);
   const ContextStore store = context_push(C, win, area, region);
   if (first && !(base->flag & BASE_SELECTED)) {
-    ed::object::base_deselect_all(scene, view_layer, CTX_wm_view3d(C), SEL_DESELECT);
+    ed::object::base_deselect_all(*CTX_data_main(C), scene, view_layer, CTX_wm_view3d(C), SEL_DESELECT);
   }
   ed::object::base_select(base, ed::object::BA_SELECT);
   if (first) {
@@ -364,7 +364,7 @@ void WM_apple_ios_finger_tweak_mode_update(bContext *C)
     Scene *scene = WM_window_get_active_scene(win);
     ViewLayer *view_layer = WM_window_get_active_view_layer(win);
     WorkSpace *workspace = WM_window_get_active_workspace(win);
-    BKE_view_layer_synced_ensure(scene, view_layer);
+    BKE_view_layer_synced_ensure(*CTX_data_main(C), scene, view_layer);
     const Object *ob = BKE_view_layer_active_object_get(view_layer);
     const bToolKey key = {SPACE_VIEW3D, CTX_MODE_OBJECT};
     const bToolRef *tool = workspace ? WM_toolsystem_ref_find(workspace, &key) : nullptr;

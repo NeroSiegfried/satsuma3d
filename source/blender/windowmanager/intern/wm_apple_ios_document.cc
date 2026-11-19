@@ -93,7 +93,7 @@ ImBuf *wm_apple_ios_thumb_frame_all(const bContext *C,
   }
   float3 min(FLT_MAX), max(-FLT_MAX);
   bool found = false;
-  BKE_view_layer_synced_ensure(scene, view_layer);
+  BKE_view_layer_synced_ensure(*CTX_data_main(C), scene, view_layer);
   for (Base &base : *BKE_view_layer_object_bases_get(view_layer)) {
     Object *ob = base.object;
     if (!BKE_base_is_visible(v3d, &base) ||
@@ -124,8 +124,8 @@ ImBuf *wm_apple_ios_thumb_frame_all(const bContext *C,
   /* Frame the bounds from the view's angle; restore the view afterwards. */
   const float3 ofs_old(rv3d->ofs);
   const float dist_old = rv3d->dist;
-  const char persp_old = rv3d->persp;
-  const short flag2_old = v3d->flag2;
+  const eRegionView3D_Persp persp_old = rv3d->persp;
+  const auto flag2_old = v3d->flag2;
   if (rv3d->persp == RV3D_CAMOB) {
     rv3d->persp = RV3D_PERSP;
   }
@@ -143,7 +143,7 @@ ImBuf *wm_apple_ios_thumb_frame_all(const bContext *C,
                                                region,
                                                PREVIEW_RENDER_LARGE_HEIGHT * 2,
                                                PREVIEW_RENDER_LARGE_HEIGHT * 2,
-                                               IB_byte_data,
+                                               ImBufFlags::ByteData,
                                                R_ALPHAPREMUL,
                                                nullptr,
                                                true,
@@ -291,7 +291,7 @@ void WM_apple_ios_autosave_now(bContext *C)
   if (wm == nullptr || bmain == nullptr || (wm->file_saved && !bmain->recovered)) {
     return;
   }
-  WM_autosave_write(wm, bmain);
+  WM_autosave_write(wm, bmain, &wm->runtime->reports);
 }
 
 /**
@@ -391,7 +391,7 @@ static bool wm_document_write(bContext *C, const char *filepath, const bool prev
   }
   ReportList reports;
   BKE_reports_init(&reports, RPT_STORE);
-  const char preview_type = U.file_preview_type;
+  const auto preview_type = U.file_preview_type;
   /* A Frame All view of the scene, see #wm_apple_ios_thumb_frame_all. */
   U.file_preview_type = preview ? USER_FILE_PREVIEW_CAMERA : USER_FILE_PREVIEW_NONE;
   preview_frame_all = true;
@@ -595,7 +595,7 @@ std::string WM_apple_ios_document_template_write(bContext *C,
     return "Could not create the template preview.";
   }
   image->ftype = IMB_FTYPE_PNG;
-  const bool saved = IMB_save_image(image, preview, IB_byte_data);
+  const bool saved = IMB_save_image(image, preview, ImBufFlags::ByteData);
   IMB_freeImBuf(image);
   return saved ? "" : "Could not save the template preview.";
 #  else

@@ -2479,7 +2479,7 @@ static bool wm_autosave_write_try(Main *bmain, wmWindowManager *wm)
 #if defined(WITH_APPLE_CROSSPLATFORM) && APPLE_TARGET_IOS
   /* iOS ends apps without warning, and work done in Sculpt or Edit Mode is lost with them: save
    * in every mode, as the document's own last chance does, see #WM_apple_ios_autosave_now. */
-  WM_autosave_write(wm, bmain);
+  WM_autosave_write(wm, bmain, &wm->runtime->reports);
   return true;
 #endif
 
