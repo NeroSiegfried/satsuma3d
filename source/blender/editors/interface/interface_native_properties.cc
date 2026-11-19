@@ -2349,8 +2349,11 @@ void redo_write(bContext *C, PanelsData &data, ViewBuilder &builder)
   if (op) {
     write_operator(
         writer, false, [&](Layout &layout) { redo_draw(C, layout); }, [&]() {
+          /* Held here: `fields.label` is a view, and the name a temporary (U1: found by the
+           * compiler's dangling-assignment warning; the same line is on `ipad/main`). */
+          const std::string operator_name = WM_operatortype_name(op->type, op->ptr);
           return builder.top(data.identity, [&](Buffer &buffer, NodeFields &fields) {
-            fields.label = WM_operatortype_name(op->type, op->ptr);
+            fields.label = operator_name;
             return protocol::CreateOperatorDirect(buffer,
                                                   op->type->idname,
                                                   nullptr,
