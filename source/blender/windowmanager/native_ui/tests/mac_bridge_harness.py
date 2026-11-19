@@ -355,6 +355,9 @@ def finish(status):
         "seconds_inside_ticks": round(sum(t[2] for t in ticks), 1),
         "ticks": len(ticks),
         "slowest_ticks": sorted(ticks, key=lambda t: -t[2])[:6],
+        # Every tick as (step, seconds since the script when it started, seconds inside it): the gaps
+        # between them are Blender's own time (drawing, events), which no tick measures.
+        "ticks_at": ticks if len(ticks) <= 400 else ticks[:200] + ticks[-200:],
     }
     # ROUND7 U1 A2: an ID template drew a button without its part (Blender prints which).
     missing = getattr(lib, "WM_native_ui_template_id_parts_missing", None)
