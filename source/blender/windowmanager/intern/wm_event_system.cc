@@ -3295,7 +3295,7 @@ extern "C" char *WM_event_test_modal_operators(bContext *C)
   wmWindowManager *wm = CTX_wm_manager(C);
   for (wmOperatorType *ot : WM_operatortypes_registered_get()) {
     wmOperatorType *running = ot;
-    if (ot->macro.first != nullptr) {
+    if (ot->macro.first() != nullptr) {
       running = nullptr;
       for (wmOperatorTypeMacro &macro : ot->macro) {
         wmOperatorType *part = WM_operatortype_find(macro.idname, true);

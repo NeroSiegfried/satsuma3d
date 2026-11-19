@@ -5172,7 +5172,7 @@ bool WM_native_ui_stylus_hover_active()
     if (std::chrono::steady_clock::now() < bridge_cursor_flash_until) {
       return true;
     }
-    if (wmWindowManager *wm = static_cast<wmWindowManager *>(G_MAIN->wm.first)) {
+    if (wmWindowManager *wm = G_MAIN->wm.first()) {
       WM_event_timer_remove_notifier(wm, nullptr, bridge_cursor_flash_timer);
     }
     bridge_cursor_flash_timer = nullptr;
