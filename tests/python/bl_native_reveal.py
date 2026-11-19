@@ -31,6 +31,12 @@ check(len(operators) > 1000, "Operators enumerated: %d" % len(operators))
 unruled = [idname for idname in operators if reveal.classify(idname) is None]
 check(not [idname for idname in unruled if any(key in idname for key in KEYWORDS)],
       "Every operator that makes something has a rule: %s" % unruled)
+# ROUND7 R7-14: 5.3's Project editor is Blender's own; each of its operators is answered there, by a
+# rule of its own (not by the catch-all of the window manager's).
+projects = [idname for idname in operators if idname.startswith("project.")]
+check(len(projects) >= 11 and all(shows(idname) == "none" and
+                                  "Project editor" in reveal.classify(idname, "").why for idname in projects),
+      "5.3's project operators are answered in the Project editor: %s" % projects)
 check(not unruled, "Every operator has a rule: %s" % unruled)
 for rule in reveal.RULES:
     check(rule.show != "none" or rule.why, "A rule showing nothing says why: " + rule.pattern.pattern[:40])

@@ -2039,6 +2039,46 @@ def tick_touch():
                    "interface", scroll=("y", True))
             expect("Properties on Modifiers, not wider than the region", _centre(zones["PROPERTIES WINDOW"]),
                    "interface", scroll=("x", False))
+            # ROUND7 U1 A3: 5.2's scrubbing region (`RGN_TYPE_SCRUBBING`, upstream `1de9c374c31`), drawn
+            # above the Sequencer preview's playback controls: a drag along it moves the frame over the
+            # whole range, so a finger there scrubs (canvas), it does not scroll (interface).
+            _window = _view3d()[0]
+            # Properties' area, tall enough for the preview, its playback controls and the strip (the
+            # timeline's is not: its header and footer leave no room); its checks are done.
+            area = next(a for a in _window.screen.areas if a.type == 'PROPERTIES')
+            # The region is drawn for the workspace's sequencer scene, which factory settings leave unset.
+            _window.workspace.sequencer_scene = bpy.context.scene
+            area.type = 'SEQUENCE_EDITOR'
+            space = area.spaces.active
+            space.view_type = 'PREVIEW'
+            space.show_region_footer = True
+            space.show_scrubbing_region = True
+            for _a in _window.screen.areas:
+                _a.tag_redraw()
+            return 0.8
+        if step == 9:
+            report["sequencer_regions"] = sorted(where for where in zones if where.startswith("SEQUENCE_EDITOR"))
+            scrubbing = zones.get("SEQUENCE_EDITOR SCRUBBING")
+            if not scrubbing:
+                problems.append("no scrubbing region in the map with the Sequencer preview's shown")
+            else:
+                report["scrubbing_rect"] = list(scrubbing)
+                expect("the Sequencer preview's scrubbing region", _centre(scrubbing), "canvas")
+            # ROUND7 U1 A3: 5.3's Project editor (`SPACE_PROJECT`, R7-14) is settings, as Preferences:
+            # interface, a finger scrolls it.
+            _window = _view3d()[0]
+            area = next(a for a in _window.screen.areas if a.type == 'SEQUENCE_EDITOR')
+            area.type = 'PROJECT'
+            for _a in _window.screen.areas:
+                _a.tag_redraw()
+            return 0.8
+        if step == 10:
+            report["project_regions"] = sorted(where for where in zones if where.startswith("PROJECT"))
+            project = zones.get("PROJECT WINDOW")
+            if not project:
+                problems.append("no Project editor in the map after switching an area to it")
+            else:
+                expect("the Project editor", _centre(project), "interface")
             finish("done" if not problems else "error")
             return None
     except Exception:

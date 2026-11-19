@@ -6527,8 +6527,9 @@ static NativeTouchKind bridge_touch_region_kind(const eSpace_Type space, const e
     case RGN_TYPE_WINDOW:
       return bridge_touch_main_kind(space);
     case RGN_TYPE_PREVIEW:
-    /* The time scrubbing strip (its own region since 5.2, part of the main region before):
-     * a drag along it moves the frame, as on the timeline's canvas. */
+    /* 5.2's scrubbing strip above the Sequencer preview's playback controls (upstream
+     * `1de9c374c31`): a drag along it moves the frame over the whole range, as on the timeline's
+     * canvas; a finger there scrubs, it does not scroll (ROUND7 U1 A3, the `touch` scenario). */
     case RGN_TYPE_SCRUBBING:
       return NativeTouchKind::Canvas;
     case RGN_TYPE_HEADER:

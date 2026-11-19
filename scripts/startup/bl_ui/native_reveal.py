@@ -105,6 +105,11 @@ RULES = (
     Rule(r"(ui|info|console|text|file|buttons|outliner|preferences|userpref|extensions|asset|script|"
          r"sound|cachefile|image_editor|cycles|eevee|bl_pkg|anim\.channels_.*)\..*",
          "none", why="answered in its own editor or dialog"),
+    # 5.3's projects (ROUND7 R7-14): a project, its asset libraries, variables and splash image are
+    # made and changed in the Project editor and its file pickers, which only Blender's own
+    # interface (Desktop Interface) shows; that editor shows the result.
+    Rule(r"project\..*", "none",
+         why="answered in the Project editor, which shows what was made"),
 
     # Modifiers and physics.
     Rule(r"object\.modifier_add", "editor:geometry_nodes", when="type='NODES'", focus="newest"),
