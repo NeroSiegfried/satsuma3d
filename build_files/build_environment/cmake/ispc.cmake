@@ -157,10 +157,16 @@ else()
   )
 endif()
 
+# Upstream's patch, then on iOS one that holds only the iOS part (ROUND7 U2).
+set(ISPC_PATCH_PATH  ${PATCH_DIR}/ispc.diff)
 if(WITH_APPLE_CROSSPLATFORM)
-  set(ISPC_PATCH_PATH  ${PATCH_DIR}/ispc_ios.diff)
+  set(ISPC_IOS_PATCH_COMMAND &&
+    ${PATCH_CMD} -p 1 -d
+      ${BUILD_DIR}/ispc/src/external_ispc <
+      ${PATCH_DIR}/ispc_ios.diff
+  )
 else()
-  set(ISPC_PATCH_PATH  ${PATCH_DIR}/ispc.diff)
+  set(ISPC_IOS_PATCH_COMMAND)
 endif()
 
 ExternalProject_Add(external_ispc
@@ -173,6 +179,7 @@ ExternalProject_Add(external_ispc
   PATCH_COMMAND ${PATCH_CMD} -p 1 -d
     ${BUILD_DIR}/ispc/src/external_ispc <
     ${ISPC_PATCH_PATH}
+    ${ISPC_IOS_PATCH_COMMAND}
 
   CMAKE_ARGS
     -DCMAKE_INSTALL_PREFIX=${LIBDIR}/ispc

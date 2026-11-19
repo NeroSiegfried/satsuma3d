@@ -62,15 +62,22 @@ ucrt.lib"
   # so this patch removes those checks in favour of looking for the libs directly.
   set(FFMPEG_PATCH_FILE ${PATCH_DIR}/ffmpeg_windows.diff)
 else()
-  if(WITH_APPLE_CROSSPLATFORM)
-    set(FFMPEG_PATCH_FILE ${PATCH_DIR}/ffmpeg_ios.diff)
-  else()
-    # OpenJpeg is compiled with pthread support on Linux, which is all fine and is what we
-    # want for maximum runtime performance, but due to static nature of that library we
-    # need to force ffmpeg to link against pthread, otherwise test program used by autoconf
-    # will fail. This patch does that in a way that is compatible with multiple distributions.
-    set(FFMPEG_PATCH_FILE ${PATCH_DIR}/ffmpeg.diff)
-  endif()
+  # OpenJpeg is compiled with pthread support on Linux, which is all fine and is what we
+  # want for maximum runtime performance, but due to static nature of that library we
+  # need to force ffmpeg to link against pthread, otherwise test program used by autoconf
+  # will fail. This patch does that in a way that is compatible with multiple distributions.
+  set(FFMPEG_PATCH_FILE ${PATCH_DIR}/ffmpeg.diff)
+endif()
+
+# iOS: upstream's patch first, then one that holds only the iOS part (ROUND7 U2).
+if(WITH_APPLE_CROSSPLATFORM)
+  set(FFMPEG_IOS_PATCH_COMMAND &&
+    ${PATCH_CMD} --verbose -p 1 -N -d
+      ${BUILD_DIR}/ffmpeg/src/external_ffmpeg <
+      ${PATCH_DIR}/ffmpeg_ios.diff
+  )
+else()
+  set(FFMPEG_IOS_PATCH_COMMAND)
 endif()
 
 set(FFMPEG_EXTRA_FLAGS
@@ -227,6 +234,7 @@ ExternalProject_Add(external_ffmpeg
   PATCH_COMMAND ${PATCH_CMD} --verbose -p 1 -N -d
     ${BUILD_DIR}/ffmpeg/src/external_ffmpeg <
     ${FFMPEG_PATCH_FILE}
+    ${FFMPEG_IOS_PATCH_COMMAND}
 
   PREFIX ${BUILD_DIR}/ffmpeg
 
