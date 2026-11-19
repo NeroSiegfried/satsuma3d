@@ -246,6 +246,11 @@ add_blender_test(
 # The native iPad and Apple Vision Pro interface's Python side, against real Blender scenes. The
 # modules run on every platform, so these run with any Blender build.
 add_blender_test(
+  script_native_launches
+  --python ${CMAKE_CURRENT_LIST_DIR}/bl_native_launches.py
+)
+
+add_blender_test(
   script_native_actions
   --python ${CMAKE_CURRENT_LIST_DIR}/bl_native_actions.py
 )
