@@ -4001,6 +4001,20 @@ static bool wm_show_save_modified_images_dialog(const Main *bmain, wmOperator *o
     RNA_property_boolean_set(op->ptr, prop, false);
   }
 
+#if defined(WITH_APPLE_CROSSPLATFORM) && APPLE_TARGET_IOS
+  /* A document saves through its own route, which packs every painted image into the document as
+   * it writes (#wm_document_write), as the app did before this question existed: there is nothing
+   * to ask, and the question would be a desktop dialog the native interface does not show
+   * (ROUND7 U1 A5). */
+  if (WM_apple_ios_document_is_loaded()) {
+    if (show_save_image_dialog && ED_image_save_all_modified_info(bmain, nullptr) > 0) {
+      WM_native_ui_session_log("document",
+                               "save: modified images are packed into the document, not asked");
+    }
+    return false;
+  }
+#endif
+
   return !G.background && U.save_modified_images == USER_SAVE_MODIFIED_IMAGES_ASK &&
          show_save_image_dialog && ED_image_save_all_modified_info(bmain, nullptr) > 0;
 }

@@ -7,6 +7,8 @@ from ctypes import *
 from ...io.com.gltf2_io import BufferView
 from ...io.imp.gltf2_io_binary import BinaryData
 from ...io.com.library import dll_path
+# The importer's own, which it reports in words, as the Meshopt decoder raises (ROUND7 U1 A5).
+from ...io.imp.gltf2_io_gltf import ImportError
 
 
 def decode_primitive(gltf, prim):
@@ -17,7 +19,9 @@ def decode_primitive(gltf, prim):
 
     # Load DLL and setup function signatures.
     path = dll_path('bf_intern_draco_bridge', 'Draco')
-    if path is None:
+    # A build without Draco has no library at the path (the iPad's, ROUND7 R7-13): said in words,
+    # as the Meshopt and KTX decoders say it, not a failure to load it.
+    if path is None or not path.is_file():
         raise ImportError("Draco decoder library not found")
     dll = cdll.LoadLibrary(str(path.resolve()))
 

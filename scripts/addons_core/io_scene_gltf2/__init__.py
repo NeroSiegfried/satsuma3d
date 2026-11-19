@@ -174,6 +174,15 @@ def is_meshopt_available():
     return is_meshopt_available.meshopt_exists
 
 
+def is_ktx_available():
+    # Initialize on first use. A build without KTX (the iPad's, ROUND7 R7-13) does not offer it.
+    if not hasattr(is_ktx_available, "ktx_exists"):
+        from .io.com import library as gltf2_compression_extension
+        is_ktx_available.ktx_exists = gltf2_compression_extension.dll_exists('bf_intern_ktx_bridge', 'KTX')
+
+    return is_ktx_available.ktx_exists
+
+
 def set_debug_log():
     import logging
     if bpy.app.debug_value == 0:      # Default values => Display all messages except debug ones
@@ -1209,6 +1218,10 @@ class ExportGLTF2_Base(ConvertGLTF2_Base):
         export_settings['gltf_add_compressed_images'] = self.export_image_add_compressed_images
         export_settings['gltf_compressed_images_fallback'] = self.export_compressed_images_fallback
         export_settings['gltf_compressed_images_type'] = self.export_compressed_images_type
+        if self.export_compressed_images_type == 'KTX2' and not is_ktx_available():
+            # Asked for by a preset or a script in a build without KTX (ROUND7 R7-13): said, and WebP.
+            self.report({'WARNING'}, "KTX2 is not available in this build: compressed images are WebP")
+            export_settings['gltf_compressed_images_type'] = 'WEBP'
         export_settings['gltf_use_zstd'] = self.export_use_ktx_compression
         export_settings['gltf_ktx_zstd_level'] = self.export_ktx_zstd_level
         export_settings['gltf_image_quality'] = self.export_image_quality
@@ -1645,8 +1658,10 @@ def export_panel_data_material(layout, operator):
         col.prop(operator, "export_image_add_compressed_images")
         col = body.column()
         col.active = operator.export_image_add_compressed_images
-        col.prop(operator, "export_compressed_images_type")
-        if operator.export_compressed_images_type == "KTX2":
+        # Only WebP where the build has no KTX (ROUND7 R7-13): nothing to choose.
+        if is_ktx_available():
+            col.prop(operator, "export_compressed_images_type")
+        if operator.export_compressed_images_type == "KTX2" and is_ktx_available():
             col.prop(operator, "export_use_ktx_compression")
             if operator.export_use_ktx_compression:
                 col.prop(operator, "export_ktx_zstd_level")

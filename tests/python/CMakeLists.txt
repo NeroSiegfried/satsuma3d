@@ -291,6 +291,11 @@ add_blender_test(
 )
 
 add_blender_test(
+  script_native_gltf_extras
+  --python ${CMAKE_CURRENT_LIST_DIR}/bl_native_gltf_extras.py
+)
+
+add_blender_test(
   script_bundled_modules
   --python ${CMAKE_CURRENT_LIST_DIR}/bl_bundled_modules.py -- --inside-blender
 )
