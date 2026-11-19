@@ -6525,8 +6525,9 @@ static void bridge_screen_subscriptions_reset(bContext *C, wmWindow *win)
 }
 
 /** For the Mac harness (ROUND7 UF-1): how many message-bus subscriptions name, as their user
- * data, an area that no window's screen has. Only the 3D View's tool refresh names an area; one
- * that names a freed area is the use after free #bridge_screen_subscriptions_reset prevents. */
+ * data, an area that no window's screen has. Two kinds name an area: the 3D View's tool refresh
+ * and the File Browser's area refresh; one that names a freed area is the use after free
+ * #bridge_screen_subscriptions_reset prevents. */
 extern "C" int WM_native_ui_test_stale_area_subscriptions()
 {
   wmWindowManager *wm = G_MAIN ? G_MAIN->wm.first() : nullptr;
@@ -6553,7 +6554,9 @@ extern "C" int WM_native_ui_test_stale_area_subscriptions()
   int stale = 0;
   for (wmMsgSubscribeKey &key : wm->runtime->message_bus->messages) {
     for (wmMsgSubscribeValueLink &link : key.values) {
-      if (link.params.notify == WM_toolsystem_do_msg_notify_tag_refresh &&
+      if (ELEM(link.params.notify,
+               WM_toolsystem_do_msg_notify_tag_refresh,
+               ED_area_do_msg_notify_tag_refresh) &&
           !areas.contains(link.params.user_data))
       {
         stale++;
