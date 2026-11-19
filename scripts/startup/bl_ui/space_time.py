@@ -237,13 +237,15 @@ class TIME_PT_playback(TimelinePanelButtons, Panel):
             col = panel.column(heading="Show")
             col.prop(scene, "show_subframe", text="Subframes")
 
-        # Audio settings.
-        header, panel = layout.panel("TIME_PT_playback_audio")
-        header.label(text="Audio")
-        if panel:
-            col = panel.column()
-            col.prop(scene, "use_audio")
-            col.prop(scene, "use_audio_scrub", text="Scrubbing")
+        # Audio settings. This build may have no sound (Audaspace off, as on the iPad): its controls
+        # are not offered.
+        if bpy.app.build_options.audaspace:
+            header, panel = layout.panel("TIME_PT_playback_audio")
+            header.label(text="Audio")
+            if panel:
+                col = panel.column()
+                col.prop(scene, "use_audio")
+                col.prop(scene, "use_audio_scrub", text="Scrubbing")
 
         # Region playback settings.
         header, panel = layout.panel("TIME_PT_playback_editors", default_closed=True)

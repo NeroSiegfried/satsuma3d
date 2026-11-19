@@ -13,16 +13,53 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 namespace blender {
 
 struct ARegion;
 struct bContext;
+struct wmWindowManager;
 struct wmKeyMapItem;
 struct wmOperator;
 struct wmOperatorType;
 struct wmNotifier;
 struct wmWindow;
+
+/* -------------------------------------------------------------------- */
+/** \name Running Work
+ * \{ */
+
+/** A job as #WM_jobs_list gives it. */
+struct wmJobListItem {
+  const void *owner;
+  /** An #eWM_JobType. */
+  int job_type;
+  std::string name;
+  /** From 0 to 1, as the job reports it (0 until it does). */
+  float progress;
+  /** It was asked to stop and has not ended yet. */
+  bool stopping;
+};
+
+/**
+ * The jobs a person is told of, as #WM_jobs_test counts them (with #WM_JOB_PROGRESS, running or
+ * about to run), in the order they were added: the interface's list of running work, as desktop
+ * Blender's status bar (ROUND6 BUSY-1). In `wm_jobs.cc`, which is built without the native UI too.
+ */
+std::vector<wmJobListItem> WM_jobs_list(const wmWindowManager *wm);
+
+/**
+ * The operator whose callback Blender is in, named for the interface's veil (ROUND6 BUSY-2, see
+ * `WM_native_ui_busy_label`): pushed around each operator's invoke, exec and modal call, popped
+ * as it returns. \a name is a static string, the operator type's translated name.
+ */
+/** A document's work (open, save, close) waits for the running operation: says which (BUSY-2). */
+void WM_native_ui_document_held(bContext *C);
+void WM_native_ui_busy_push(const char *name);
+void WM_native_ui_busy_pop();
+
+/** \} */
 
 /* -------------------------------------------------------------------- */
 /** \name Blender's Loop

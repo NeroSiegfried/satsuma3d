@@ -93,6 +93,8 @@
 #include "RNA_access.hh"
 #include "RNA_path.hh"
 
+#include "RE_pipeline.h"
+
 #include "SEQ_sequencer.hh"
 #include "RNA_define.hh"
 
@@ -129,6 +131,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <cfloat>
 #include <atomic>
 #include <chrono>
@@ -754,6 +757,74 @@ std::string WM_native_ui_undo_refusal(bContext *C)
     }
   }
   return "";
+}
+
+/* -------------------------------------------------------------------- */
+/** \name What Blender Runs (ROUND6 BUSY-2)
+ *
+ * Operators whose callbacks Blender is in, outermost first, for the veil the interface shows
+ * while Blender is held up. Pushed and popped on Blender's thread around every operator callback,
+ * read from the interface's: static names only, so nothing is allocated per call.
+ * \{ */
+
+static std::mutex bridge_busy_mutex;
+static std::array<const char *, 16> bridge_busy_names{};
+static int bridge_busy_depth = 0;
+
+void WM_native_ui_busy_push(const char *name)
+{
+  std::scoped_lock lock(bridge_busy_mutex);
+  if (bridge_busy_depth < int(bridge_busy_names.size())) {
+    bridge_busy_names[bridge_busy_depth] = name;
+  }
+  bridge_busy_depth++;
+}
+
+void WM_native_ui_busy_pop()
+{
+  std::scoped_lock lock(bridge_busy_mutex);
+  bridge_busy_depth = std::max(0, bridge_busy_depth - 1);
+}
+
+extern "C" bool WM_native_ui_busy_label(char *label, const size_t size)
+{
+  std::scoped_lock lock(bridge_busy_mutex);
+  const char *name = bridge_busy_depth > 0 ? bridge_busy_names[0] : nullptr;
+  if (name == nullptr || name[0] == '\0' || size == 0) {
+    return false;
+  }
+  BLI_strncpy(label, name, size);
+  return true;
+}
+
+/** \} */
+
+void WM_native_ui_document_held(bContext *C)
+{
+  wmWindowManager *wm = CTX_wm_manager(C);
+  if (wm == nullptr) {
+    return;
+  }
+  std::string name;
+  for (wmWindow &win : wm->windows) {
+    for (wmEventHandler &handler : win.runtime->modalhandlers) {
+      if (handler.type != WM_HANDLER_TYPE_OP) {
+        continue;
+      }
+      const wmEventHandler_Op &op_handler = reinterpret_cast<wmEventHandler_Op &>(handler);
+      if (!op_handler.is_fileselect && op_handler.op && name.empty()) {
+        name = WM_operatortype_name(op_handler.op->type, op_handler.op->ptr);
+      }
+    }
+  }
+  const std::string text = name.empty() ?
+                               std::string(IFACE_("The document waits for the current operation "
+                                                  "to finish")) :
+                               fmt::format(fmt::runtime(IFACE_("The document waits for {} to "
+                                                               "finish, or cancel it")),
+                                           name);
+  CLOG_INFO(&LOG, "%s", text.c_str());
+  WM_native_ui_notice(RPT_INFO, text.c_str());
 }
 
 /* The brush ring after a size change (ROUND6 TOUCH-9), see #WM_native_ui_stylus_hover_active. */
@@ -1485,8 +1556,23 @@ void bridge_setting_execute(bContext *C, const BridgeSettingCommand &command)
       expression = "bl_ui.native_render.clear(bpy.context)";
     }
     else {
-      expression = std::string("bl_ui.native_render.start(bpy.context, ") +
-                   (command.value == "animation" ? "True" : "False") + ")";
+      /* `image` or `animation`, alone or with the iPad's folder for the render after a colon;
+       * `continue` and `video` with the folder of an animation's frames (R6 BUSY-3).
+       * See #bridge_render_view_command. */
+      const size_t colon = command.value.find(':');
+      const std::string verb = command.value.substr(0, colon);
+      const std::string folder = colon == std::string::npos ?
+                                     "None" :
+                                     "\"" + bridge_json_escape(command.value.substr(colon + 1)) +
+                                         "\"";
+      if (verb == "video") {
+        expression = "bl_ui.native_render.make_video(bpy.context, " + folder + ")";
+      }
+      else {
+        expression = std::string("bl_ui.native_render.start(bpy.context, ") +
+                     (verb == "image" ? "False" : "True") + ", " + folder + ", " +
+                     (verb == "continue" ? "True" : "False") + ")";
+      }
     }
     BPY_run_string_eval(C, imports, expression.c_str());
     bridge_context_pop(C, context_store);
@@ -3133,7 +3219,16 @@ static void bridge_modal_bar_build(
   bridge_modal_hint = hint;
 }
 
-void bridge_actions_build(bContext *C, const char *tool, views::ViewBuilder &builder, const NodeId top)
+/**
+ * The actions row: the waiting operation's bar whenever one waits, in any editor and in either
+ * interface (the Desktop Interface's cluster shows it too, ROUND6 DESK-1); otherwise, with
+ * \a quick_actions (a 3D View is current), the quick actions for the mode, tool and selection.
+ */
+void bridge_actions_build(bContext *C,
+                          const char *tool,
+                          views::ViewBuilder &builder,
+                          const NodeId top,
+                          const bool quick_actions)
 {
   bridge_modal_hint.clear();
   using namespace io::serialize;
@@ -3145,6 +3240,9 @@ void bridge_actions_build(bContext *C, const char *tool, views::ViewBuilder &bui
   wmOperator *waiting_op = constraint_op ? constraint_op : bridge_waiting_operator(win);
   if (waiting_op) {
     bridge_modal_bar_build(C, waiting_op, constraint_op != nullptr, builder, row);
+    return;
+  }
+  if (!quick_actions) {
     return;
   }
   if (false) {
@@ -3496,7 +3594,8 @@ void bridge_toolbar_view_build(bContext *C,
     builder.add(top, name, [&](ViewBuffer &buffer, NodeFields &fields) {
       const char *op_name = STREQ(name, "undo") ? "ED_OT_undo" : "ED_OT_redo";
       fields.label = STREQ(name, "undo") ? IFACE_("Undo") : IFACE_("Redo");
-      fields.enabled = has_view3d && bridge_undo_available(C, op_name);
+      /* In any editor: the Desktop Interface's cluster has Undo and Redo too (ROUND6 DESK-1). */
+      fields.enabled = bridge_undo_available(C, op_name);
       return views::protocol::CreateButtonDirect(
           buffer, views::protocol::ButtonStyle::Normal, op_name);
     });
@@ -3545,12 +3644,14 @@ void bridge_toolbar_view_build(bContext *C,
       return bridge_data(buffer, drag_done);
     });
   }
+  /* The waiting operation's bar in every editor, a 3D View current or not: in the Desktop
+   * Interface, Focus Mode on the UV Editor has none (ROUND6 DESK-1, finding H1). */
+  bridge_actions_build(C, active_tool_id, builder, top, has_view3d);
+  if (!bridge_modal_hint.empty()) {
+    data("modal_hint", std::string_view(bridge_modal_hint));
+  }
   if (has_view3d) {
-    bridge_actions_build(C, active_tool_id, builder, top);
     bridge_text_object_build(C, builder, top);
-    if (!bridge_modal_hint.empty()) {
-      data("modal_hint", std::string_view(bridge_modal_hint));
-    }
   }
 
   if (has_view3d) {
@@ -4846,6 +4947,45 @@ views::CommandResult bridge_settings_view_command(bContext *C,
   return views::CommandResult::Done;
 }
 
+/** How far the frame being rendered is, from the text its render job keeps with the result, as
+ * desktop's render window shows it; 0 when it says nothing of samples. */
+static double bridge_render_samples(const Scene *scene)
+{
+  Render *re = RE_GetSceneRender(scene);
+  if (re == nullptr) {
+    return 0.0;
+  }
+  double fraction = 0.0;
+  const RenderResult *result = RE_AcquireResultRead(re);
+  if (result && result->text) {
+    const std::string_view text = result->text;
+    int done = 0, total = 0;
+    size_t at = text.find(" samples");
+    if (at != std::string_view::npos) {
+      /* "... | Rendering 12 / 64 samples": the two numbers before it. */
+      const size_t start = text.rfind("Rendering ", at);
+      if (start != std::string_view::npos &&
+          sscanf(std::string(text.substr(start, at - start)).c_str(),
+                 "Rendering %d / %d",
+                 &done,
+                 &total) != 2)
+      {
+        total = 0;
+      }
+    }
+    else if ((at = text.find("Sample ")) != std::string_view::npos) {
+      if (sscanf(std::string(text.substr(at)).c_str(), "Sample %d/%d", &done, &total) != 2) {
+        total = 0;
+      }
+    }
+    if (total > 0) {
+      fraction = std::clamp(double(done) / double(total), 0.0, 1.0);
+    }
+  }
+  RE_ReleaseResult(re);
+  return fraction;
+}
+
 /** The render's state, as `bl_ui.native_render.status` gives it: a node of data for each of
  * its values, such as `state`, `done` and `image`. Built again soon while it renders. Buttons:
  * `image` and `animation` render, `cancel` and `clear`. */
@@ -4897,11 +5037,135 @@ void bridge_render_view_build(bContext *C,
           views::protocol::CreateFloatValue(buffer, number).Union());
     });
   }
-  if (bridge_text(*state, "state") == "rendering") {
+  /* How far the frame being rendered is, from the render job itself: the engine reports it to the
+   * job in an interactive session, where `render_stats` handlers hear only the per-frame time
+   * (R6 BUSY-1, G13: a still read 0 % until it was done). */
+  const bool rendering = bridge_text(*state, "state") == "rendering";
+  double samples = 0.0;
+  if (rendering) {
+    for (const wmJobListItem &job : WM_jobs_list(CTX_wm_manager(C))) {
+      if (job.job_type == WM_JOB_TYPE_RENDER) {
+        samples = std::clamp(double(job.progress), 0.0, 1.0);
+        if (samples == 0.0) {
+          /* EEVEE reports no progress to the job, only its text, which the job keeps with the
+           * result: "Rendering 12 / 64 samples" (Cycles: "Sample 12/64"). */
+          samples = bridge_render_samples(static_cast<const Scene *>(job.owner));
+        }
+      }
+    }
+  }
+  builder.add(top, "state:samples", [&](ViewBuffer &buffer, NodeFields & /*fields*/) {
+    return views::protocol::CreateData(
+        buffer,
+        views::protocol::Value::FloatValue,
+        views::protocol::CreateFloatValue(buffer, samples).Union());
+  });
+  if (rendering) {
     /* Its progress, which no notifier tells of. */
     views::view_type_dirty("render");
   }
 }
+
+/* -------------------------------------------------------------------- */
+/** \name Running Work
+ *
+ * Every job Blender's status bar would show (#WM_jobs_list), with its progress and a Stop, for
+ * the shell's pill beside the shader compilation's, in both interfaces (ROUND6 BUSY-1, G6, G13,
+ * B1, D12). Stop asks the job to stop, as desktop's ✕ does (`template_running_jobs`): it is live,
+ * so it reaches a job whose operator holds a modal handler, and never waits for the job.
+ * \{ */
+
+static std::string bridge_job_key(const wmJobListItem &job)
+{
+  return fmt::format("job:{}:{}", job.job_type, fmt::ptr(job.owner));
+}
+
+/**
+ * The jobs that were running when Stop set `G.is_break`. Most jobs read only that (fluid, dynamic
+ * paint, ocean, the Cycles bake, a render), as desktop's Esc in each one's modal handler sets it;
+ * a few read only their own stop flag. Stop sets both. Nothing resets `G.is_break` until a job
+ * starts again, so it is cleared here once these have ended, before it can stop later work.
+ */
+static std::vector<std::string> bridge_jobs_breaking;
+
+static void bridge_jobs_view_build(bContext *C,
+                                   const views::Params & /*params*/,
+                                   views::ViewData * /*data*/,
+                                   views::ViewBuilder &builder)
+{
+  const NodeId top = builder.top("jobs", [](ViewBuffer &buffer, NodeFields & /*fields*/) {
+    return views::protocol::CreateGroup(buffer);
+  });
+  const std::vector<wmJobListItem> jobs = WM_jobs_list(CTX_wm_manager(C));
+  if (!bridge_jobs_breaking.empty() &&
+      std::none_of(jobs.begin(), jobs.end(), [&](const wmJobListItem &job) {
+        return std::find(bridge_jobs_breaking.begin(),
+                         bridge_jobs_breaking.end(),
+                         bridge_job_key(job)) != bridge_jobs_breaking.end();
+      }))
+  {
+    bridge_jobs_breaking.clear();
+    G.is_break = false;
+  }
+  for (const wmJobListItem &job : jobs) {
+    const std::string key = bridge_job_key(job);
+    const NodeId node = builder.add(top, key, [&](ViewBuffer &buffer, NodeFields &fields) {
+      fields.label = job.name;
+      fields.description = job.stopping ? "stopping" : "";
+      return views::protocol::CreateGroup(buffer);
+    });
+    builder.add(node, key + ":progress", [&](ViewBuffer &buffer, NodeFields & /*fields*/) {
+      /* Rounded to a percent, so the view changes as the person can see it. */
+      const double progress = std::round(std::clamp(double(job.progress), 0.0, 1.0) * 100.0) /
+                              100.0;
+      return views::protocol::CreateData(
+          buffer,
+          views::protocol::Value::FloatValue,
+          views::protocol::CreateFloatValue(buffer, progress).Union());
+    });
+    builder.add(node, key + ":stop", [&](ViewBuffer &buffer, NodeFields &fields) {
+      fields.label = IFACE_("Stop");
+      fields.enabled = !job.stopping;
+      return views::protocol::CreateButton(buffer);
+    });
+  }
+  if (!jobs.empty()) {
+    /* Progress, which no notifier tells of, while anything runs. */
+    views::view_type_dirty("jobs");
+  }
+}
+
+static views::CommandResult bridge_jobs_view_command(bContext *C,
+                                                     const views::Params & /*params*/,
+                                                     views::ViewData * /*data*/,
+                                                     const views::protocol::Command &command,
+                                                     std::string &r_error)
+{
+  const std::string_view target = command.target()->string_view();
+  if (command.op() != views::protocol::Op::Invoke || !target.ends_with(":stop")) {
+    r_error = "Running work is only stopped";
+    return views::CommandResult::Failed;
+  }
+  const std::string_view key = target.substr(0, target.size() - 5);
+  wmWindowManager *wm = CTX_wm_manager(C);
+  /* Found again by its key, so an owner that is gone is never read. */
+  for (const wmJobListItem &job : WM_jobs_list(wm)) {
+    if (bridge_job_key(job) == key) {
+      CLOG_INFO(&LOG, "Stop %s (job type %d)", job.name.c_str(), job.job_type);
+      WM_jobs_stop_type(wm, job.owner, eWM_JobType(job.job_type));
+      G.is_break = true;
+      for (const wmJobListItem &running : WM_jobs_list(wm)) {
+        bridge_jobs_breaking.push_back(bridge_job_key(running));
+      }
+      views::view_type_dirty("jobs");
+      return views::CommandResult::Done;
+    }
+  }
+  r_error = "It already ended";
+  return views::CommandResult::Failed;
+}
+
+/** \} */
 
 views::CommandResult bridge_render_view_command(bContext *C,
                                                 const views::Params & /*params*/,
@@ -4910,8 +5174,13 @@ views::CommandResult bridge_render_view_command(bContext *C,
                                                 std::string &r_error)
 {
   const std::string_view target = command.target()->string_view();
+  /* A verb, and for those that write files the folder after a colon (R6 BUSY-3): the iPad keeps
+   * each render's frames in a folder of the document's that outlives the session. */
+  const std::string_view verb = target.substr(0, target.find(':'));
+  const bool with_folder = verb.size() < target.size() && verb.size() + 1 < target.size();
   if (command.op() != views::protocol::Op::Invoke ||
-      !ELEM(target, "image", "animation", "cancel", "clear"))
+      !(ELEM(target, "image", "animation", "cancel", "clear") ||
+        (with_folder && ELEM(verb, "image", "animation", "continue", "video"))))
   {
     r_error = "Not something rendering does";
     return views::CommandResult::Failed;
@@ -5121,6 +5390,19 @@ void WM_native_ui_views_register()
            ELEM(command.target()->string_view(), "cancel", "clear");
   };
   view_type_add(std::move(render));
+
+  ViewType jobs;
+  jobs.name = "jobs";
+  /* Jobs say when they start, end and move on with `NC_WM | ND_JOB`; progress is read four times a
+   * second while any runs. */
+  jobs.notifiers = {NC_WM};
+  jobs.min_interval = 0.25;
+  jobs.build = bridge_jobs_view_build;
+  jobs.command = bridge_jobs_view_command;
+  /* Stop reaches the work it stops, whose operator may hold a modal handler for as long as it
+   * runs (as the render view's Cancel). */
+  jobs.live = [](const protocol::Command & /*command*/) { return true; };
+  view_type_add(std::move(jobs));
 }
 
 void WM_native_ui_starter_library_ensure()
@@ -7244,6 +7526,23 @@ extern "C" const char *WM_native_ui_touch_button_type_name(const int type)
 }
 
 /**
+ * The kind of place (#NativeTouchKind) a region of an editor is for a finger, by their RNA
+ * identifiers (`PROPERTIES`, `WINDOW`), for the Mac harness's `hold` scenario (ROUND6 DESK-2): a
+ * key map's right-button items are reached by a hold where this says interface. -1 for an
+ * identifier that names nothing.
+ */
+extern "C" int WM_native_ui_test_touch_kind(const char *space_name, const char *region_name)
+{
+  int space = 0, region = 0;
+  if (!RNA_enum_value_from_identifier(rna_enum_space_type_items, space_name, &space) ||
+      !RNA_enum_value_from_identifier(rna_enum_region_type_items, region_name, &region))
+  {
+    return -1;
+  }
+  return int(bridge_touch_region_kind(eSpace_Type(space), eRegion_Type(region)));
+}
+
+/**
  * The first window's state for a finger landing (ROUND6 TOUCH-1, TOUCH-2), for the Mac harness's
  * `fingers` scenario: \a r_values gets whether an operator waits, whether a gizmo's handle is
  * highlighted, and Blender's cursor in GHOST's client pixels. False before the first pass.
@@ -7889,6 +8188,21 @@ void WM_native_ui_flush_commands(bContext *C)
     return;
   }
   bridge_viewport_regions_note(C);
+
+  /* A job's modal operator (a render's, a bake's) sees that its job ended only at its next event,
+   * and until then every command waits for it. On desktop the mouse moving brings that event; here
+   * nothing may come, and Continue after a render's Stop waited for a touch (R6 BUSY-3). When the
+   * last job ends, each window is given one. */
+  static bool bridge_jobs_were_running = false;
+  if (wmWindowManager *wm = CTX_wm_manager(C)) {
+    const bool running = WM_jobs_has_running(wm);
+    if (bridge_jobs_were_running && !running) {
+      for (wmWindow &win : wm->windows) {
+        WM_event_add_mousemove(&win);
+      }
+    }
+    bridge_jobs_were_running = running;
+  }
 
 #if defined(WITH_APPLE_CROSSPLATFORM) && APPLE_TARGET_IOS
   WM_apple_ios_dialog_flush(C);

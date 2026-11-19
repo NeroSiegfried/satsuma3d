@@ -48,22 +48,51 @@ extern "C" void GHOST_ios_document_access_restore()
     return;
   }
   document_access = [[NSMutableDictionary alloc] init];
+  /* Pruned and refreshed as they are resolved (ROUND6 FILES-9, finding F15): one that no longer
+   * resolves (the file or the drive is gone) is dropped, a stale one (moved or renamed) is made
+   * again for where it is now, keyed by its new path. Still resolved at launch, before Blender
+   * reads preference paths (script directories, asset libraries) that need their access. */
   NSDictionary *bookmarks = [NSUserDefaults.standardUserDefaults dictionaryForKey:bookmark_key];
-  for (NSData *data in bookmarks.allValues) {
+  NSMutableDictionary *kept = [NSMutableDictionary dictionary];
+  int dropped = 0, refreshed = 0;
+  for (NSString *key in bookmarks) {
+    NSData *data = bookmarks[key];
     if (![data isKindOfClass:NSData.class]) {
+      dropped++;
       continue;
     }
     BOOL stale = NO;
     NSURL *url = [NSURL URLByResolvingBookmarkData:data
-                                           options:0
+                                           options:NSURLBookmarkResolutionWithoutUI
                                      relativeToURL:nil
                                bookmarkDataIsStale:&stale
                                              error:nil];
-    if (url && [url startAccessingSecurityScopedResource]) {
-      document_access[url.path] = url;
+    if (!url || ![url startAccessingSecurityScopedResource]) {
+      dropped++;
+      continue;
     }
+    document_access[url.path] = url;
+    if (stale) {
+      NSData *fresh = [url bookmarkDataWithOptions:NSURLBookmarkCreationMinimalBookmark
+                    includingResourceValuesForKeys:nil
+                                     relativeToURL:nil
+                                             error:nil];
+      if (fresh) {
+        data = fresh;
+        refreshed++;
+      }
+    }
+    kept[url.path] = data;
+  }
+  if (dropped || refreshed) {
+    [NSUserDefaults.standardUserDefaults setObject:kept forKey:bookmark_key];
+    fprintf(stderr,
+            "Document access: %d bookmarks no longer resolve and were dropped, %d refreshed\n",
+            dropped,
+            refreshed);
   }
 }
+
 
 static void documentRememberAccess(NSArray<NSURL *> *urls)
 {
@@ -98,6 +127,13 @@ static void documentRememberAccess(NSArray<NSURL *> *urls)
     }
   }
   [NSUserDefaults.standardUserDefaults setObject:bookmarks forKey:bookmark_key];
+}
+
+extern "C" void GHOST_ios_document_access_remember_url(NSURL *url)
+{
+  if (url && [url startAccessingSecurityScopedResource]) {
+    documentRememberAccess(@[ url ]);
+  }
 }
 
 extern "C" bool GHOST_ios_document_can_write_path(const char *path)
@@ -153,7 +189,13 @@ static NSArray<UTType *> *documentContentTypes(NSString *types, NSString *glob)
   return result.count ? result : @[ UTTypeData ];
 }
 
-static NSString *documentFilename(NSString *value, NSString *extension)
+/**
+ * The name a Save writes, from what the person typed. A name without an extension gets the
+ * operator's (its format's, chosen in its options before the picker). A typed extension of a kind
+ * the operator writes is kept, as desktop's browser keeps a typed name: "render.jpg" stays, never
+ * "render.jpg.png". Any other gets the operator's appended ("notes.v2" → "notes.v2.blend").
+ */
+static NSString *documentFilename(NSString *value, NSString *extension, NSArray<UTType *> *types)
 {
   value = [value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
   if (!value.length || [value isEqualToString:@"."] || [value isEqualToString:@".."] ||
@@ -163,12 +205,21 @@ static NSString *documentFilename(NSString *value, NSString *extension)
   {
     return nil;
   }
-  if (extension.length &&
-      ![value.lowercaseString hasSuffix:[@"." stringByAppendingString:extension.lowercaseString]])
+  if (!extension.length ||
+      [value.lowercaseString hasSuffix:[@"." stringByAppendingString:extension.lowercaseString]])
   {
-    value = [value stringByAppendingPathExtension:extension];
+    return value;
   }
-  return value;
+  NSString *typed = value.pathExtension;
+  if (typed.length) {
+    UTType *type = [UTType typeWithFilenameExtension:typed];
+    for (UTType *accepted in types) {
+      if (type && ![accepted isEqual:UTTypeData] && [type conformsToType:accepted]) {
+        return value;
+      }
+    }
+  }
+  return [value stringByAppendingPathExtension:extension];
 }
 
 @interface GHOSTIOSDocumentPicker
@@ -276,7 +327,8 @@ static NSString *documentFilename(NSString *value, NSString *extension)
 {
   UIAlertController *alert = (UIAlertController *)self.controller;
   alert.actions.lastObject.enabled = documentFilename(field.text,
-                                                      self.initialPath.pathExtension) != nil;
+                                                      self.initialPath.pathExtension,
+                                                      self.types) != nil;
 }
 
 - (void)start
@@ -313,7 +365,8 @@ static NSString *documentFilename(NSString *value, NSString *extension)
                                           handler:^(UIAlertAction *) {
                                             self.filename = documentFilename(
                                                 nameAlert.textFields.firstObject.text,
-                                                initial.pathExtension);
+                                                initial.pathExtension,
+                                                self.types);
                                             [nameAlert dismissViewControllerAnimated:YES
                                                                           completion:^{
                                                                             if (self.filename) {

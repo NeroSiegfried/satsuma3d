@@ -27,10 +27,10 @@ STAND_INS = argv[4] if len(argv) > 4 else None
 
 import flatbuffers  # noqa: E402
 from Blender.NativeUI import (  # noqa: E402
-    BoolValue, Button, ButtonStyle, Choice, Command, Commands, Content, Data, FloatsValue, Group, MenuButton, Node, Number,
+    BoolValue, Button, ButtonStyle, Choice, Command, Commands, Content, Data, FloatsValue, FloatValue, Group, MenuButton, Node, Number,
     Op, Param,
     Reference,
-    Subscribe, TextValue, Toggle, Updates, Value,
+    Subscribe, TextValue, TextsValue, Toggle, Updates, Value,
 )
 
 lib = ctypes.CDLL(None)
@@ -110,16 +110,28 @@ def subscribe(view, **params):
 
 
 def invoke(subscription, target, command_id, op=None):
+    invoke_many(subscription, [(target, command_id)], op=op, version=0)
+
+
+def invoke_many(subscription, targets, op=None, version=None):
+    """Commands sent together, as taps that reach Blender in one pass; each carries the version of
+    the view shown (as the shell's do), unless `version` says otherwise."""
+    if version is None:
+        version = views.get(subscription, {}).get("version", 0)
     builder = flatbuffers.Builder(256)
-    t = builder.CreateString(target)
-    Command.Start(builder)
-    Command.AddId(builder, command_id)
-    Command.AddSubscription(builder, subscription)
-    Command.AddTarget(builder, t)
-    Command.AddOp(builder, Op.Op.Invoke if op is None else op)
-    c = Command.End(builder)
-    Commands.StartCommandsVector(builder, 1)
-    builder.PrependUOffsetTRelative(c)
+    offsets = []
+    for target, command_id in targets:
+        t = builder.CreateString(target)
+        Command.Start(builder)
+        Command.AddId(builder, command_id)
+        Command.AddSubscription(builder, subscription)
+        Command.AddTarget(builder, t)
+        Command.AddOp(builder, Op.Op.Invoke if op is None else op)
+        Command.AddVersion(builder, version)
+        offsets.append(Command.End(builder))
+    Commands.StartCommandsVector(builder, len(offsets))
+    for c in reversed(offsets):
+        builder.PrependUOffsetTRelative(c)
     v = builder.EndVector()
     Commands.Start(builder)
     Commands.AddCommands(builder, v)
@@ -236,10 +248,18 @@ def decode_node(raw):
             tv = TextValue.TextValue()
             tv.Init(data.Value().Bytes, data.Value().Pos)
             entry.update(value=s(tv.Value()))
+        elif data.ValueType() == Value.Value.FloatValue:
+            fv = FloatValue.FloatValue()
+            fv.Init(data.Value().Bytes, data.Value().Pos)
+            entry.update(value=fv.Value())
         elif data.ValueType() == Value.Value.FloatsValue:
             fv = FloatsValue.FloatsValue()
             fv.Init(data.Value().Bytes, data.Value().Pos)
             entry.update(value=[fv.Value(i) for i in range(fv.ValueLength())])
+        elif data.ValueType() == Value.Value.TextsValue:
+            tv = TextsValue.TextsValue()
+            tv.Init(data.Value().Bytes, data.Value().Pos)
+            entry.update(value=[s(tv.Value(i)) for i in range(tv.ValueLength())])
     elif node.ContentType() == Content.Content.Number:
         table = node.Content()
         number = Number.Number()
@@ -281,6 +301,7 @@ def pump():
         for i in range(updates.UpdatesLength()):
             update = updates.Updates(i)
             view = views.setdefault(update.Subscription(), {"top": None, "nodes": {}, "children": {}})
+            view["version"] = update.Version()
             if update.Reset():
                 view.update(top=s(update.Top()), nodes={}, children={})
             elif update.Top():
@@ -1174,8 +1195,9 @@ def tick_render():
             # Past its first frame, which compiles shaders and stops only once they are done.
             if bpy.app.is_job_running('RENDER') and bpy.context.scene.frame_current > 2:
                 if "clear_sent" not in report:
-                    # Each of the view's buttons is live or waits: Clear answers at once (and leaves
-                    # a running render alone), rendering again waits for this render.
+                    # Each of the view's buttons is live or refused: Clear answers at once (and leaves
+                    # a running render alone); rendering again is refused while this render's job
+                    # runs, with its name (ROUND6 BUSY-2: refused, not queued to run afterwards).
                     invoke(subs["render"], "clear", 102)
                     invoke(subs["render"], "image", 103)
                     report["clear_sent"] = step
@@ -1202,7 +1224,7 @@ def tick_render():
                 report["job_running"] = running
                 report["cancel_sent"] = None
                 finish("done" if not running and acks.get(101) == "ok" and report["clear_ack"] == "ok" and
-                       report["image_ack_while_rendering"] is None else "error")
+                       (report["image_ack_while_rendering"] or "").startswith("Wait for") else "error")
                 return None
             return 0.05
     except Exception:
@@ -1210,6 +1232,144 @@ def tick_render():
         finish("error")
         return None
     return 0.3
+
+
+# ROUND6 BUSY-3 (G5, D3, F10): an animation render keeps what it made, through the bridge as the
+# iPad drives it (a window, the render as a job). Stop part way: the frames written are listed and on
+# disk. Continue: only the missing frames render. A movie scene: the frames, then the scene's movie
+# written by FFmpeg from a timer once the frames' job ended. Make Video of the first frames, with the
+# scene now set to a movie: that movie (a refused codec can be changed and the video made again).
+def _render_state():
+    view = views.get(subs["render"], {"nodes": {}})
+    nodes = view["nodes"]
+
+    def value(key):
+        node = nodes.get("state:" + key, {})
+        return node.get("value")
+    return value
+
+
+def tick_render_keep():
+    global step
+    import os
+    try:
+        pump()
+        step += 1
+        scene = bpy.context.scene
+        value = _render_state() if "render" in subs else None
+        if step == 1:
+            lib.WM_native_ui_test_install_hooks()
+            subs["render"] = subscribe("render")
+            scene.render.resolution_percentage = 25
+            scene.frame_start, scene.frame_end = 1, 400
+            scene.render.image_settings.file_format = 'PNG'
+            report["folder"] = os.path.join(argv[0], "kept frames")
+            report["movie_folder"] = os.path.join(argv[0], "movie frames")
+            report["phase"] = "stop"
+            return 0.3
+        if step == 3:
+            invoke(subs["render"], "animation:" + report["folder"], 700)
+            report["sent"] = time.monotonic()
+            return 0.1
+        if step < 3:
+            return 0.3
+        state = value("state")
+        if (value("id") or 0) <= report.get("sent_id", 0):
+            state = "sent"  # What was shown before the command: its answer is still to come.
+        if time.monotonic() - report["sent"] > 180:
+            report["error"] = "timed out in phase %s at state %s" % (report["phase"], state)
+            report["acks"] = {k: acks.get(k) for k in range(700, 708)}
+            finish("error")
+            return None
+        if report["phase"] == "stop":
+            if state == "rendering" and (value("done") or 0) >= 3 and "cancel_at" not in report:
+                invoke(subs["render"], "cancel", 701)
+                report["cancel_at"] = value("done")
+            elif state == "cancelled":
+                manifest = json.load(open(os.path.join(report["folder"], "Render.json")))
+                files = sorted(name for name in os.listdir(report["folder"]) if name.startswith("Frame "))
+                report["stopped"] = {"done": int(value("done")), "listed": len(manifest["frames"]), "files": len(files),
+                                     "next": value("next"), "frames_said": len(value("frames") or [])}
+                ok = (value("done") >= 3 and value("done") == len(manifest["frames"]) == len(files) ==
+                      report["stopped"]["frames_said"] and value("next") == value("done") + 1)
+                if not ok:
+                    report["error"] = "the frames rendered before Stop are not all kept"
+                    finish("error")
+                    return None
+                scene.frame_end = int(value("done")) + 2
+                report["written"] = []
+                bpy.app.handlers.render_write.append(lambda s, *_: report["written"].append(s.frame_current))
+                invoke(subs["render"], "clear", 702)
+                invoke(subs["render"], "continue:" + report["folder"], 703)
+                report["phase"] = "continue"
+                report["sent"] = time.monotonic()
+                report["sent_id"] = value("id") or 0
+            return 0.1
+        if report["phase"] == "continue":
+            if state == "done":
+                report["continued"] = {"done": value("done"), "written": list(report["written"])}
+                expected = [report["stopped"]["done"] + 1, report["stopped"]["done"] + 2]
+                if report["written"] != expected or value("done") != report["stopped"]["done"] + 2:
+                    report["error"] = "Continue did not render only the missing frames"
+                    finish("error")
+                    return None
+                scene.frame_start, scene.frame_end = 1, 3
+                scene.render.image_settings.media_type = 'VIDEO'
+                scene.render.ffmpeg.format, scene.render.ffmpeg.codec = 'MPEG4', 'H264'
+                invoke(subs["render"], "clear", 704)
+                invoke(subs["render"], "animation:" + report["movie_folder"], 705)
+                report["phase"] = "movie"
+                report["phases_seen"] = []
+                report["sent"] = time.monotonic()
+                report["sent_id"] = value("id") or 0
+            elif state in ("error", "cancelled"):
+                report["error"] = "Continue ended %s: %s" % (state, value("message"))
+                finish("error")
+                return None
+            return 0.1
+        if report["phase"] == "movie":
+            if state == "rendering" and value("phase") not in report["phases_seen"]:
+                report["phases_seen"].append(value("phase"))
+            if state == "done":
+                video = value("video") or ""
+                with open(video, "rb") as f:
+                    head = f.read(8)
+                report["movie"] = {"video": os.path.basename(video), "frames": len(value("frames") or []),
+                                   "phases": report["phases_seen"]}
+                # The video phase may pass between two looks: the movie's name says which it was.
+                if (head[4:8] != b"ftyp" or not os.path.basename(video).startswith("Video ") or
+                        not video.endswith(".mp4") or report["phases_seen"][:1] != ["frames"]):
+                    report["error"] = "the scene's movie was not written after its frames"
+                    finish("error")
+                    return None
+                invoke(subs["render"], "clear", 706)
+                invoke(subs["render"], "video:" + report["folder"], 707)
+                report["phase"] = "quick"
+                report["sent"] = time.monotonic()
+                report["sent_id"] = value("id") or 0
+            elif state in ("error", "cancelled"):
+                report["error"] = "the movie render ended %s: %s" % (state, value("message"))
+                finish("error")
+                return None
+            return 0.1
+        if report["phase"] == "quick":
+            if state == "done":
+                video = value("video") or ""
+                report["quick"] = {"video": os.path.basename(video), "quick": value("quick"),
+                                   "settings_kept": scene.render.image_settings.media_type == 'VIDEO' and
+                                   scene.render.ffmpeg.format == 'MPEG4' and ".Render Video" not in bpy.data.scenes}
+                finish("done" if video.endswith(".mp4") and report["quick"]["settings_kept"] else "error")
+                return None
+            if state in ("error", "cancelled"):
+                report["error"] = "the quick video ended %s: %s" % (state, value("message"))
+                finish("error")
+                return None
+            return 0.1
+        return 0.1
+    except Exception:
+        report["error"] = traceback.format_exc()
+        finish("error")
+        return None
 
 
 # Materials as the Material tab makes them (ROUND5 7D): with no slots, New makes one slot holding one
@@ -2947,6 +3107,810 @@ def tick_touchstart():
     return 0.3
 
 
+# ROUND6 BUSY-2 (G6, C1, R6-12): taps are refused, not replayed. (1) Two removes of the same modifier
+# sent together, as two taps that reached Blender in one pass after it was held up: the first runs,
+# the second is refused, its button gone. (2) While a job's operator holds its modal handler, an
+# operator command is refused naming the job, not parked to run when it ends. (3) An operator names
+# itself while it runs, for the veil (`WM_native_ui_busy_label`). (4) With Lock Interface, a live
+# command is refused while the render runs; the render's own Cancel still works.
+class TEST_OT_busy_probe(bpy.types.Operator):
+    bl_idname = "test.busy_probe"
+    bl_label = "Busy Probe"
+
+    def execute(self, _context):
+        buffer = ctypes.create_string_buffer(256)
+        named = lib.WM_native_ui_busy_label(buffer, 256)
+        report["busy_label"] = buffer.value.decode() if named else None
+        return {'FINISHED'}
+
+
+def _busy_buttons(subscription, operator):
+    view = views.get(subscription, {"nodes": {}})
+    return [key for key, node in view["nodes"].items()
+            if node.get("operator") == operator or key.split(":")[0] == operator]
+
+
+def tick_busy():
+    global step
+    try:
+        pump()
+        step += 1
+        if step == 1:
+            lib.WM_native_ui_busy_label.restype = ctypes.c_bool
+            lib.WM_native_ui_busy_label.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
+            bpy.utils.register_class(TEST_OT_busy_probe)
+            bpy.ops.test.busy_probe()
+            idle = ctypes.create_string_buffer(256)
+            report["busy_label_idle"] = bool(lib.WM_native_ui_busy_label(idle, 256))
+            cube = bpy.data.objects["Cube"]
+            for index in range(2):
+                cube.modifiers.new("Bevel %d" % index, 'BEVEL')
+            subs["MODIFIER"] = subscribe("properties", tab="MODIFIER", properties=True)
+            subs["operators"] = subscribe("operators")
+            subs["jobs"] = subscribe("jobs")
+            return 0.5
+        if step == 3:
+            removes = _busy_buttons(subs["MODIFIER"], "OBJECT_OT_modifier_remove")
+            report["remove_buttons"] = removes
+            if not removes:
+                nodes = views.get(subs["MODIFIER"], {"nodes": {}})["nodes"]
+                report["operators_seen"] = sorted({n.get("operator") for n in nodes.values() if n.get("operator")})
+                report["node_sample"] = [(k, n.get("content"), n.get("label")) for k, n in list(nodes.items())[:60]]
+                finish("error")
+                return None
+            invoke_many(subs["MODIFIER"], [(removes[0], 701), (removes[0], 702)])
+            return 0.5
+        if step == 5:
+            report["first_remove"] = acks.get(701)
+            report["second_remove"] = acks.get(702)
+            report["modifiers_left"] = [m.name for m in bpy.data.objects["Cube"].modifiers]
+            report["job_start"] = sorted(_jobs_start_pointcache(REPORT.rsplit("/", 1)[0]))
+            return 0.5
+        if step == 7:
+            invoke(subs["operators"], "object.select_all", 703)
+            return 0.5
+        if step == 9:
+            report["command_during_job"] = acks.get(703)
+            for key in views[subs["jobs"]]["children"].get("jobs", []):
+                invoke(subs["jobs"], key + ":stop", 704)
+            return 1.0
+        if step == 11:
+            # Only once the bake ended: a render starting as the cloth bake ends is not this test.
+            if views[subs["jobs"]]["children"].get("jobs"):
+                step -= 1
+                return 0.2
+            scene = bpy.context.scene
+            scene.render.use_lock_interface = True
+            report["lock_start"] = sorted(_jobs_start_render(REPORT.rsplit("/", 1)[0]))
+            subs["timeline"] = subscribe("timeline")
+            subs["render"] = subscribe("render")
+            return 1.0
+        if step == 13:
+            report["render_running_locked"] = bpy.app.is_job_running('RENDER')
+            return 0.1
+        if step == 14:
+            set_text(subs["timeline"], "frame", "10", 706)
+            return 0.5
+        if step == 16:
+            report["live_while_locked"] = acks.get(706)
+            invoke(subs["render"], "cancel", 707)
+            return 1.0
+        if step == 18:
+            report["cancel_while_locked"] = acks.get(707)
+            report["render_running_after_cancel"] = bpy.app.is_job_running('RENDER')
+            ok = (report["busy_label"] == "Busy Probe" and not report["busy_label_idle"] and
+                  report["first_remove"] == "ok" and (report["second_remove"] or "").startswith("Not done") and
+                  len(report["modifiers_left"]) == 1 and
+                  (report["command_during_job"] or "").startswith("Wait for Baking point cache") and
+                  (report["live_while_locked"] or "").startswith("The render locks") and
+                  report["cancel_while_locked"] == "ok")
+            finish("done" if ok else "error")
+            return None
+        return 0.25
+    except Exception:
+        report["error"] = traceback.format_exc()
+        finish("error")
+        return None
+
+
+# ROUND6 BUSY-1 (G13): a still render's progress rises as it renders. It is read from the render job
+# (the engine reports it there in an interactive session), not from `render_stats` handlers, which hear
+# only the per-frame time there: before, a still read 0 % until it was done.
+def tick_render_progress():
+    global step
+    try:
+        pump()
+        step += 1
+        if step == 1:
+            subs["render"] = subscribe("render")
+            scene = bpy.context.scene
+            scene.render.engine = 'BLENDER_EEVEE'
+            scene.eevee.taa_render_samples = 256
+            scene.render.resolution_percentage = 100
+            report["seen"] = []
+            return 0.3
+        if step == 3:
+            invoke(subs["render"], "image", 600)
+            report["sent"] = time.monotonic()
+            return 0.1
+        if step < 3:
+            return 0.3
+        view = views.get(subs["render"], {"nodes": {}})
+        state = view["nodes"].get("state:state", {}).get("value")
+        samples = view["nodes"].get("state:samples", {})
+        report["seen"].append((state, round(samples["value"], 3) if "value" in samples else None))
+        if state in ("done", "error", "cancelled") or time.monotonic() - report["sent"] > 120:
+            rising = [value for name, value in report["seen"] if name == "rendering" and value]
+            report["seen"] = report["seen"][-12:]
+            report["rising_values"] = len(rising)
+            finish("done" if state == "done" and rising and 0 < min(rising) < 1 else "error")
+            return None
+        return 0.1
+    except Exception:
+        report["error"] = traceback.format_exc()
+        finish("error")
+        return None
+
+
+# ROUND6 BUSY-1 (G6, G13, B1, D12): every job Blender's status bar would show is in the `jobs` view,
+# with its progress and a Stop that ends it. The sweep walks `eWM_JobType` as `WM_api.hh` declares it:
+# each type the harness can start is started, must be listed, and must end within a few seconds of
+# its Stop (sent while its operator holds a modal handler, where it has one); every other type is in
+# `_JOBS_NOT_STARTED` with the reason. A type in neither fails.
+def _job_types():
+    import os
+    import re
+    header = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "WM_api.hh")
+    with open(header) as f:
+        text = f.read()
+    body = text[text.index("enum eWM_JobType {"):]
+    body = body[:body.index("};")]
+    body = re.sub(r"/\*.*?\*/", "", body, flags=re.S)
+    return {name: value for value, name in enumerate(re.findall(r"WM_JOB_TYPE_(\w+)", body))}
+
+
+_JOBS_NOT_STARTED = {
+    "ANY": "not a job type",
+    "RENDER_PREVIEW": "previews: no WM_JOB_PROGRESS, so not listed, as desktop's status bar",
+    "LOAD_PREVIEW": "previews: no WM_JOB_PROGRESS, so not listed, as desktop's status bar",
+    "STUDIOLIGHT": "studio light previews: no WM_JOB_PROGRESS, so not listed, as desktop's status bar",
+    "SEQ_DRAW_THUMBNAIL": "sequencer thumbnails: no WM_JOB_PROGRESS, so not listed, as desktop's status bar",
+    "SEQ_DRAG_DROP_PREVIEW": "sequencer drag preview: no WM_JOB_PROGRESS, so not listed, as desktop's status bar",
+    "FSMENU_BOOKMARK_VALIDATE": "no job of this type is started anywhere",
+    "SHADER_COMPILATION": "not a WM job: shaders compile on the GPU module's own threads; the "
+                          "Compiling Shaders pill shows it",
+    "FILESEL_READDIR": "Blender's file browser reading a folder: listed when it runs; the iPad shows "
+                       "no file browser of Blender's to start it from here",
+    "ASSET_LIBRARY_LOAD": "an asset library loading: listed when it runs; ends by itself in a moment",
+    "CLIP_BUILD_PROXY": "needs movie footage in a clip",
+    "CLIP_TRACK_MARKERS": "needs movie footage in a clip",
+    "CLIP_SOLVE_CAMERA": "needs tracked footage",
+    "CLIP_PREFETCH": "needs movie footage in a clip",
+    "SEQ_BUILD_PROXY": "needs a movie strip",
+    "SEQ_BUILD_PREVIEW": "needs a sound strip (no sound on the iPad, G11)",
+    "ALEMBIC_IMPORT": "needs an Alembic file; the export's job is started and stopped instead",
+    "USD_IMPORT": "USD is not built for the iPad",
+    "USD_EXPORT": "USD is not built for the iPad",
+    "COMPOSITE": "the compositor's job starts from its node editor's own updates, not an operator",
+    "TRACE_IMAGE": "needs an image empty to trace",
+    "LINEART": "needs a Grease Pencil object with a Line Art modifier",
+    "UV_PACK": "ends in a moment for any mesh the harness can make",
+    "QUADRIFLOW_REMESH": "ends or fails in a moment for any mesh the harness can make",
+    "OBJECT_BAKE_TEXTURE": "Blender Internal's multires bake: needs a multires setup",
+    "CALCULATE_SIMULATION_NODES": "started by playback's simulation, not an operator here; the "
+                                  "geometry nodes bake is started instead",
+}
+
+
+def _jobs_window():
+    window = bpy.context.window_manager.windows[0]
+    area = next((a for a in window.screen.areas if a.type == 'VIEW_3D'), window.screen.areas[0])
+    region = next(r for r in area.regions if r.type == 'WINDOW')
+    return dict(window=window, screen=window.screen, area=area, region=region)
+
+
+def _jobs_mesh(name, op, **kwargs):
+    for ob in list(bpy.data.objects):
+        bpy.data.objects.remove(ob)
+    with bpy.context.temp_override(**_jobs_window()):
+        op(**kwargs)
+    ob = bpy.context.view_layer.objects.active
+    ob.name = name
+    ob.select_set(True)
+    return ob
+
+
+def _jobs_start_render(directory):
+    scene = bpy.context.scene
+    if scene.camera is None:
+        camera = bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera"))
+        scene.collection.objects.link(camera)
+        scene.camera = camera
+    scene.render.engine = 'BLENDER_EEVEE'
+    scene.render.resolution_percentage = 25
+    scene.frame_start, scene.frame_end = 1, 2000
+    scene.render.filepath = directory + "/render_"
+    bpy.context.preferences.view.render_display_type = 'NONE'
+    with bpy.context.temp_override(**_jobs_window()):
+        return bpy.ops.render.render('INVOKE_DEFAULT', animation=True)
+
+
+def _jobs_start_pointcache(directory):
+    ob = _jobs_mesh("Cloth", bpy.ops.mesh.primitive_grid_add, x_subdivisions=80, y_subdivisions=80, size=2)
+    ob.modifiers.new("Cloth", 'CLOTH')
+    bpy.context.scene.frame_start, bpy.context.scene.frame_end = 1, 5000
+    ob.modifiers["Cloth"].point_cache.frame_end = 5000
+    with bpy.context.temp_override(**_jobs_window()):
+        return bpy.ops.ptcache.bake_all('INVOKE_DEFAULT', bake=True)
+
+
+def _jobs_start_object_bake(directory):
+    ob = _jobs_mesh("Baked", bpy.ops.mesh.primitive_uv_sphere_add, segments=64, ring_count=32)
+    scene = bpy.context.scene
+    scene.render.engine = 'CYCLES'
+    scene.cycles.device = 'CPU'
+    scene.cycles.samples = 4096
+    material = bpy.data.materials.new("Baked")
+    material.use_nodes = True
+    ob.data.materials.append(material)
+    node = material.node_tree.nodes.new('ShaderNodeTexImage')
+    node.image = bpy.data.images.new("Baked", 2048, 2048)
+    material.node_tree.nodes.active = node
+    with bpy.context.temp_override(**_jobs_window(), object=ob, active_object=ob, selected_objects=[ob]):
+        return bpy.ops.object.bake('INVOKE_DEFAULT', type='COMBINED')
+
+
+def _jobs_start_geometry_nodes(directory):
+    ob = _jobs_mesh("Simulated", bpy.ops.mesh.primitive_ico_sphere_add, subdivisions=5)
+    group = bpy.data.node_groups.new("Simulated", 'GeometryNodeTree')
+    group.interface.new_socket("Geometry", in_out='INPUT', socket_type='NodeSocketGeometry')
+    group.interface.new_socket("Geometry", in_out='OUTPUT', socket_type='NodeSocketGeometry')
+    nodes, links = group.nodes, group.links
+    inputs, outputs = nodes.new('NodeGroupInput'), nodes.new('NodeGroupOutput')
+    sim_in, sim_out = nodes.new('GeometryNodeSimulationInput'), nodes.new('GeometryNodeSimulationOutput')
+    sim_in.pair_with_output(sim_out)
+    subdivide = nodes.new('GeometryNodeSubdivideMesh')
+    subdivide.inputs["Level"].default_value = 2
+    links.new(inputs.outputs[0], sim_in.inputs[0])
+    links.new(sim_in.outputs[1], subdivide.inputs[0])
+    links.new(subdivide.outputs[0], sim_out.inputs[0])
+    links.new(sim_out.outputs[0], outputs.inputs[0])
+    modifier = ob.modifiers.new("Simulated", 'NODES')
+    modifier.node_group = group
+    bpy.context.scene.frame_start, bpy.context.scene.frame_end = 1, 100000
+    with bpy.context.temp_override(**_jobs_window(), object=ob, active_object=ob, selected_objects=[ob]):
+        return bpy.ops.object.simulation_nodes_cache_bake('INVOKE_DEFAULT', selected=True)
+
+
+def _jobs_start_light_bake(directory):
+    for ob in list(bpy.data.objects):
+        bpy.data.objects.remove(ob)
+    scene = bpy.context.scene
+    scene.render.engine = 'BLENDER_EEVEE'
+    with bpy.context.temp_override(**_jobs_window()):
+        bpy.ops.mesh.primitive_monkey_add()
+        bpy.ops.object.lightprobe_add(type='VOLUME')
+    probe = bpy.context.view_layer.objects.active
+    probe.data.resolution_x = probe.data.resolution_y = probe.data.resolution_z = 32
+    probe.data.bake_samples = 4096
+    with bpy.context.temp_override(**_jobs_window(), object=probe, active_object=probe, selected_objects=[probe]):
+        return bpy.ops.object.lightprobe_cache_bake('INVOKE_DEFAULT', subset='ALL')
+
+
+def _jobs_start_ocean(directory):
+    ob = _jobs_mesh("Ocean", bpy.ops.mesh.primitive_plane_add)
+    modifier = ob.modifiers.new("Ocean", 'OCEAN')
+    modifier.resolution = 24
+    modifier.filepath = directory + "/ocean"
+    modifier.frame_start, modifier.frame_end = 1, 5000
+    with bpy.context.temp_override(**_jobs_window(), object=ob, active_object=ob):
+        return bpy.ops.object.ocean_bake('INVOKE_DEFAULT', modifier="Ocean")
+
+
+def _jobs_start_dynamic_paint(directory):
+    ob = _jobs_mesh("Canvas", bpy.ops.mesh.primitive_grid_add, x_subdivisions=20, y_subdivisions=20)
+    ob.modifiers.new("DynamicPaint", 'DYNAMIC_PAINT')
+    with bpy.context.temp_override(**_jobs_window(), object=ob, active_object=ob):
+        bpy.ops.dpaint.type_toggle(type='CANVAS')
+    surface = ob.modifiers["DynamicPaint"].canvas_settings.canvas_surfaces[0]
+    surface.surface_format = 'IMAGE'
+    surface.image_resolution = 2048
+    surface.image_output_path = directory + "/dpaint"
+    surface.frame_start, surface.frame_end = 1, 5000
+    with bpy.context.temp_override(**_jobs_window(), object=ob, active_object=ob):
+        bpy.ops.mesh.uv_texture_add() if not ob.data.uv_layers else None
+        return bpy.ops.dpaint.bake()
+
+
+def _jobs_start_alembic(directory):
+    ob = _jobs_mesh("Exported", bpy.ops.mesh.primitive_ico_sphere_add, subdivisions=6)
+    # Moving, so each frame is written.
+    ob.keyframe_insert("location", frame=1)
+    ob.location.x = 100
+    ob.keyframe_insert("location", frame=100000)
+    ob.modifiers.new("Wave", 'WAVE')
+    with bpy.context.temp_override(**_jobs_window()):
+        return bpy.ops.wm.alembic_export(filepath=directory + "/out.abc", start=1, end=100000,
+                                         as_background_job=True)
+
+
+_JOBS_STARTED = {
+    "RENDER": _jobs_start_render,
+    "POINTCACHE": _jobs_start_pointcache,
+    "OBJECT_BAKE": _jobs_start_object_bake,
+    "BAKE_GEOMETRY_NODES": _jobs_start_geometry_nodes,
+    "LIGHT_BAKE": _jobs_start_light_bake,
+    "OBJECT_SIM_OCEAN": _jobs_start_ocean,
+    "DPAINT_BAKE": _jobs_start_dynamic_paint,
+    "ALEMBIC_EXPORT": _jobs_start_alembic,
+    "OBJECT_SIM_FLUID": None,  # Filled in below: needs its own domain.
+}
+
+
+def _jobs_start_fluid(directory):
+    domain = _jobs_mesh("Domain", bpy.ops.mesh.primitive_cube_add, size=4)
+    domain.modifiers.new("Fluid", 'FLUID')
+    domain.modifiers["Fluid"].fluid_type = 'DOMAIN'
+    settings = domain.modifiers["Fluid"].domain_settings
+    settings.resolution_max = 96
+    settings.cache_directory = directory + "/fluid"
+    settings.cache_frame_end = 5000
+    with bpy.context.temp_override(**_jobs_window()):
+        bpy.ops.mesh.primitive_uv_sphere_add(radius=0.5)
+    flow = bpy.context.view_layer.objects.active
+    flow.modifiers.new("Fluid", 'FLUID')
+    flow.modifiers["Fluid"].fluid_type = 'FLOW'
+    flow.modifiers["Fluid"].flow_settings.flow_type = 'SMOKE'
+    flow.modifiers["Fluid"].flow_settings.flow_behavior = 'INFLOW'
+    bpy.context.view_layer.objects.active = domain
+    with bpy.context.temp_override(**_jobs_window(), object=domain, active_object=domain):
+        return bpy.ops.fluid.bake_data('INVOKE_DEFAULT')
+
+
+_JOBS_STARTED["OBJECT_SIM_FLUID"] = _jobs_start_fluid
+_jobs = {"queue": None, "current": None}
+
+
+def _jobs_listed(value):
+    view = views.get(subs["jobs"])
+    prefix = "job:%d:" % value
+    if not view:
+        return None
+    for key in view["children"].get("jobs", []):
+        if key.startswith(prefix):
+            return key
+    return None
+
+
+def tick_jobs():
+    global step
+    try:
+        pump()
+        step += 1
+        if step == 1:
+            types = _job_types()
+            report["types"] = len(types)
+            unknown = sorted(set(types) - set(_JOBS_STARTED) - set(_JOBS_NOT_STARTED))
+            stale = sorted((set(_JOBS_STARTED) | set(_JOBS_NOT_STARTED)) - set(types))
+            report["unlisted_types"], report["stale_types"] = unknown, stale
+            report["not_started"] = {name: _JOBS_NOT_STARTED[name] for name in sorted(_JOBS_NOT_STARTED)}
+            report["jobs"] = {}
+            subs["jobs"] = subscribe("jobs")
+            subs["render"] = subscribe("render")
+            _jobs["types"] = types
+            _jobs["queue"] = list(_JOBS_STARTED)
+            return 0.3
+        current = _jobs["current"]
+        now = time.monotonic()
+        if current is None:
+            # The next job's scene is made only once nothing runs: a job still running on data the
+            # next set-up deletes would end the run, not test anything.
+            if views.get(subs["jobs"], {}).get("children", {}).get("jobs"):
+                _jobs.setdefault("idle_wait", now)
+                if now - _jobs["idle_wait"] < 30:
+                    return 0.2
+                report["error"] = "jobs still listed 30 s after the last one ended: %s" % (
+                    views[subs["jobs"]]["children"]["jobs"])
+                finish("error")
+                return None
+            _jobs.pop("idle_wait", None)
+            print("JOBS", json.dumps(report.get("jobs")), flush=True)
+            if not _jobs["queue"]:
+                failed = [name for name, entry in report["jobs"].items() if not entry.get("ok")]
+                report["failed"] = failed
+                finish("done" if not failed and not report["unlisted_types"] and not report["stale_types"]
+                       else "error")
+                return None
+            name = _jobs["queue"].pop(0)
+            entry = report["jobs"][name] = {}
+            _jobs["current"] = {"name": name, "value": _jobs["types"][name], "started": now}
+            try:
+                entry["start"] = sorted(_JOBS_STARTED[name](REPORT.rsplit("/", 1)[0]))
+            except Exception as ex:
+                entry["error"] = "could not start: %s" % ex
+                _jobs["current"] = None
+            return 0.1
+        entry = report["jobs"][current["name"]]
+        key = _jobs_listed(current["value"])
+        if "stop_sent" not in current:
+            if key is None:
+                if "seen" in current:
+                    entry["error"] = "ended by itself before Stop was sent"
+                    _jobs["current"] = None
+                elif now - current["started"] > 15:
+                    entry["error"] = "never listed in the jobs view"
+                    _jobs["current"] = None
+                return 0.1
+            if "seen" not in current:
+                current["seen"] = now
+                node = views[subs["jobs"]]["nodes"].get(key, {})
+                entry["label"] = node.get("label")
+                return 0.1
+            if now - current["seen"] < 0.3:
+                return 0.05
+            progress = views[subs["jobs"]]["nodes"].get(key + ":progress", {})
+            entry["progress_node"] = "value" in progress or progress.get("content") == "Data"
+            # Stop must reach work whose operator holds a modal handler (non-live commands wait).
+            entry["modal_operator"] = _touchstart_running()
+            invoke(subs["jobs"], key + ":stop", 500 + len(report["jobs"]))
+            current["stop_sent"] = now
+            current["stop_id"] = 500 + len(report["jobs"])
+            return 0.05
+        if key is None:
+            entry["stopped_after"] = round(now - current["stop_sent"], 2)
+            entry["stop_ack"] = acks.get(current["stop_id"])
+            entry["ok"] = entry["stop_ack"] == "ok" and entry["label"] is not None
+            _jobs["current"] = None
+            if current["name"] == "RENDER":
+                invoke(subs["render"], "clear", 499)
+            return 0.5
+        if now - current["stop_sent"] > 20:
+            entry["error"] = "still listed 20 s after Stop"
+            entry["stop_ack"] = acks.get(current["stop_id"])
+            _jobs["current"] = None
+            return 0.5
+        return 0.05
+    except Exception:
+        report["error"] = traceback.format_exc()
+        finish("error")
+        return None
+
+
+# ROUND6 DESK-1 (H1, H3, C1; decision R6-6): in the Desktop Interface nothing of Blender's ends an
+# operation that only a key or the right button ends, and Focus Mode hides every bar. With Blender's
+# own interface on, each H1 operation is started as its menu starts it, in an editor in Focus Mode
+# (no 3D View on the screen, no top bar): the toolbar view must offer its end (the hint's Done or
+# Cancel, or the bar's Cancel), which the shell's cluster shows whatever Blender's screen is, and
+# Escape, which those buttons send, must leave nothing waiting. Undo must be offered there too. Last,
+# from Focus Mode, the way back to the iPad interface must bring the 3D View back.
+DESK_CASES = [
+    # (editor ui_type, operator, object mode)
+    ("UV", "uv.select_circle", 'EDIT'),
+    ("ShaderNodeTree", "node.select_circle", 'OBJECT'),
+    ("DOPESHEET", "action.select_circle", 'OBJECT'),
+    ("FCURVES", "graph.select_circle", 'OBJECT'),
+    ("CLIP_EDITOR", "clip.select_circle", 'OBJECT'),
+    ("VIEW_3D", "mesh.knife_tool", 'EDIT'),
+]
+desk_state = {}
+
+
+def _desk_area(ui_type):
+    """The area the case runs in: the 3D View for its own operations, the timeline's otherwise."""
+    window = bpy.context.window_manager.windows[0]
+    wanted = 'VIEW_3D' if ui_type == "VIEW_3D" else 'DOPESHEET_EDITOR'
+    for area in window.screen.areas:
+        if area.type == wanted or (wanted == 'DOPESHEET_EDITOR' and area.type in
+                                   ('IMAGE_EDITOR', 'NODE_EDITOR', 'GRAPH_EDITOR', 'CLIP_EDITOR')):
+            return window, area
+    return window, None
+
+
+def _desk_only_area():
+    window = bpy.context.window_manager.windows[0]
+    area = window.screen.areas[0]
+    return window, area, next(r for r in area.regions if r.type == 'WINDOW')
+
+
+def _desk_ends():
+    """What the toolbar view offers to end the waiting operation: the hint's label, the bar's Cancel."""
+    hint, bar = _shows_cancel()
+    return hint, bar
+
+
+def _desk_object():
+    return bpy.context.view_layer.objects.active
+
+
+def _desk_mode(mode):
+    """The cube's mode, set in a 3D View's context where there is one, as Focus Mode may hide it."""
+    found = _view3d()
+    if found:
+        window, area, region = found
+        with bpy.context.temp_override(window=window, area=area, region=region, active_object=_desk_object()):
+            bpy.ops.object.mode_set(mode=mode)
+    else:
+        with bpy.context.temp_override(active_object=_desk_object(), object=_desk_object()):
+            bpy.ops.object.mode_set(mode=mode)
+
+
+def tick_desk():
+    global step
+    try:
+        pump()
+        step += 1
+        problems = report.setdefault("problems", [])
+        cases = report.setdefault("cases", {})
+        if TOUCH_WINDOW is None:
+            problems.append("this build has no WM_native_ui_touch_window_query")
+            finish("error")
+            return None
+        if step == 1:
+            lib.WM_native_ui_test_install_hooks()
+            subs["settings"] = subscribe("settings")
+            subs["toolbar"] = subscribe("toolbar")
+            cube = bpy.data.objects["Cube"]
+            bpy.context.view_layer.objects.active = cube
+            cube.select_set(True)
+            # Something to undo, and keys for the Graph Editor's operations to see.
+            cube.keyframe_insert("location", frame=1)
+            cube.location.x += 1.0
+            cube.keyframe_insert("location", frame=20)
+            bpy.ops.ed.undo_push(message="harness keys")
+            return 0.5
+        if step == 2:
+            set_bool(subs["settings"], "desktop", True, 1400)
+            return 1.0
+        if step < 5:
+            return 0.5
+        phase = desk_state.get("phase", "next")
+        if phase == "next":
+            queue = desk_state.setdefault("queue", list(DESK_CASES))
+            if not queue:
+                desk_state["phase"] = "back"
+                return 0.1
+            ui_type, idname, mode = queue.pop(0)
+            desk_state["case"] = (ui_type, idname)
+            if _desk_object().mode != mode:
+                _desk_mode(mode)
+            window, area = _desk_area(ui_type)
+            if area is None:
+                problems.append("DESK-1 %s: no area to run it in" % idname)
+                return 0.1
+            if ui_type != "VIEW_3D":
+                area.ui_type = ui_type
+            region = next(r for r in area.regions if r.type == 'WINDOW')
+            # Focus Mode: every bar hidden, this editor alone on the screen.
+            with bpy.context.temp_override(window=window, area=area, region=region):
+                bpy.ops.screen.screen_full_area(use_hide_panels=True)
+            desk_state["phase"] = "start"
+            return 0.6
+        if phase == "start":
+            ui_type, idname = desk_state["case"]
+            window, area, region = _desk_only_area()
+            entry = cases[idname] = {"editor": area.type, "areas on screen": len(window.screen.areas),
+                                     "3D View on screen": any(a.type == 'VIEW_3D' for a in window.screen.areas)}
+            module, name = idname.split(".")
+            operator = getattr(getattr(bpy.ops, module), name)
+            with bpy.context.temp_override(window=window, area=area, region=region):
+                if not operator.poll():
+                    entry["not started"] = "poll fails here"
+                    desk_state["phase"] = "restore"
+                    return 0.1
+                result = operator('INVOKE_DEFAULT')
+            entry["result"] = sorted(result)
+            if 'RUNNING_MODAL' not in result:
+                problems.append("DESK-1 %s: did not wait (%s)" % (idname, sorted(result)))
+                desk_state["phase"] = "restore"
+                return 0.1
+            desk_state["phase"] = "check"
+            return 0.6
+        if phase == "check":
+            ui_type, idname = desk_state["case"]
+            entry = cases[idname]
+            hint, bar = _desk_ends()
+            entry["offered"] = hint or ("bar's Cancel" if bar else None)
+            entry["undo enabled while it waits"] = _toolbar_node("undo").get("enabled")
+            if not (hint or bar):
+                problems.append("DESK-1 %s: waits in Focus Mode with no end offered" % idname)
+            window, area, region = _desk_only_area()
+            x, y = region.x + region.width // 2, region.y + region.height // 2
+            # What the cluster's Done or Cancel sends.
+            _simulate(window, 'ESC', 'PRESS', x, y)
+            _simulate(window, 'ESC', 'RELEASE', x, y)
+            desk_state["phase"] = "ended"
+            return 0.6
+        if phase == "ended":
+            ui_type, idname = desk_state["case"]
+            entry = cases[idname]
+            hint, bar = _desk_ends()
+            entry["waiting after Escape"] = bool(_touch_window()["modal"] or hint or bar)
+            if entry["waiting after Escape"]:
+                problems.append("DESK-1 %s: still waits after Escape" % idname)
+            desk_state["phase"] = "restore"
+            return 0.1
+        if phase == "restore":
+            window, area, region = _desk_only_area()
+            if len(window.screen.areas) == 1:
+                with bpy.context.temp_override(window=window, area=area, region=region):
+                    bpy.ops.screen.screen_full_area(use_hide_panels=True)
+            if _desk_object().mode != 'OBJECT':
+                _desk_mode('OBJECT')
+            desk_state["phase"] = "next"
+            return 0.6
+        if phase == "back":
+            # Undo is offered with no 3D View on the screen: Focus Mode on the timeline.
+            window, area = _desk_area("DOPESHEET")
+            area.ui_type = "DOPESHEET"
+            region = next(r for r in area.regions if r.type == 'WINDOW')
+            with bpy.context.temp_override(window=window, area=area, region=region):
+                bpy.ops.screen.screen_full_area(use_hide_panels=True)
+            desk_state["phase"] = "undo"
+            return 0.8
+        if phase == "undo":
+            report["undo enabled in Focus Mode on the Dope Sheet"] = _toolbar_node("undo").get("enabled")
+            if not report["undo enabled in Focus Mode on the Dope Sheet"]:
+                problems.append("DESK-1: Undo is not offered with no 3D View on the screen")
+            # The way back, from Focus Mode on an editor that is not a 3D View.
+            set_bool(subs["settings"], "desktop", False, 1401)
+            desk_state["phase"] = "returning"
+            return 0.5
+        if phase == "returning":
+            # The command was taken in this pass; the layout follows on the next ones.
+            desk_state["phase"] = "returned"
+            return 1.0
+        if phase == "returned":
+            window = bpy.context.window_manager.windows[0]
+            report["after the way back"] = [a.type for a in window.screen.areas]
+            if not any(a.type == 'VIEW_3D' for a in window.screen.areas):
+                problems.append("DESK-1: the way back from Focus Mode did not bring the 3D View back")
+            started = [name for name, entry in cases.items() if "offered" in entry]
+            report["started"] = started
+            if len(started) < 4:
+                problems.append("DESK-1: fewer than four H1 operations started; the sweep proves little")
+            finish("done" if not problems else "error")
+            return None
+    except Exception:
+        report["error"] = traceback.format_exc()
+        finish("error")
+        return None
+    return 0.3
+
+
+def _toolbar_node(key):
+    top = tree(subs["toolbar"]) or {}
+    return next((n for n in top.get("children", []) if n["key"] == key), {})
+
+
+# ROUND6 DESK-2 (H4, A5; decision R6-7): in Blender's own interface a hold that ends without moving
+# is a right-click there. The class: every key-map item on the right button. Each is placed by the
+# kind of place its region is for a finger (the map's own rule): interface, where a hold reaches it,
+# or a canvas, whose editor's header menus carry the same commands (H4); a region the rule does not
+# place fails. Then, with Blender's own interface on, the right-click GHOST sends after a hold (a
+# finger's right button at the point) must open a menu at each kind of interface place: a number
+# field, a header's empty space, a workspace tab, a header's button, an Outliner row and an area's
+# edge.
+TOUCH_KIND = getattr(lib, "WM_native_ui_test_touch_kind", None)
+if TOUCH_KIND is not None:
+    TOUCH_KIND.restype = ctypes.c_int
+    TOUCH_KIND.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+hold_state = {}
+
+
+def _menu_open():
+    return any(where == "MENU" for where, kind, _t, _r in _touch_map() if kind == "zone")
+
+
+def _right_click(window, x, y):
+    _simulate(window, 'MOUSEMOVE', 'NOTHING', x, y)
+    _simulate(window, 'RIGHTMOUSE', 'PRESS', x, y)
+    _simulate(window, 'RIGHTMOUSE', 'RELEASE', x, y)
+
+
+def _hold_places():
+    rows = _touch_map()
+    buttons = [(where, int(kind), rect) for where, kind, _t, rect in rows if kind != "zone"]
+    zones = {where: rect for where, kind, _t, rect in rows if kind == "zone"}
+    places = []
+    numbers = [r for w, k, r in buttons if w == "PROPERTIES WINDOW" and k == BUTTON_NUM]
+    if numbers:
+        places.append(("a number field (Properties)", _centre(numbers[0])))
+    # A header's empty space (its own menu: show, hide, flip). A panel's header has a menu only in a
+    # region with category tabs, as on the desktop.
+    bar = zones.get("VIEW_3D HEADER")
+    if bar:
+        header_buttons = [r for w, k, r in buttons if w == "VIEW_3D HEADER"]
+        y = (bar[1] + bar[3]) / 2
+        for x in range(bar[2] - 4, bar[0], -4):
+            if not any(r[0] - 4 <= x <= r[2] + 4 for r in header_buttons):
+                places.append(("a header's empty space (3D View)", (x, y)))
+                break
+    tabs = [r for w, k, r in buttons if w == "TOPBAR HEADER" and k == BUTTON_TAB]
+    if tabs:
+        places.append(("a workspace tab", _centre(tabs[-1])))
+    header = [r for w, k, r in buttons if w == "VIEW_3D HEADER"]
+    if header:
+        places.append(("a header's button (3D View)", _centre(header[0])))
+    outliner = zones.get("OUTLINER WINDOW")
+    if outliner:
+        places.append(("an Outliner row", (outliner[0] + 60, outliner[3] - 12)))
+        # The edge between the Outliner and Properties, below it.
+        places.append(("the edge between the Outliner and Properties", ((outliner[0] + outliner[2]) / 2, outliner[1] - 1)))
+    return places
+
+
+def tick_hold():
+    global step
+    try:
+        pump()
+        step += 1
+        problems = report.setdefault("problems", [])
+        if TOUCH is None or TOUCH_KIND is None:
+            problems.append("this build has no touch map or WM_native_ui_test_touch_kind")
+            finish("error")
+            return None
+        if step == 1:
+            lib.WM_native_ui_test_install_hooks()
+            subs["settings"] = subscribe("settings")
+            # The class: every right-button item, placed by its region's kind for a finger.
+            kinds = {1: "3D View", 2: "canvas", 3: "interface"}
+            placed, unplaced = {}, []
+            for keymap in bpy.context.window_manager.keyconfigs.active.keymaps:
+                for item in keymap.keymap_items:
+                    if item.type != 'RIGHTMOUSE' or not item.active or item.map_type != 'MOUSE':
+                        continue
+                    kind = TOUCH_KIND(keymap.space_type.encode(), keymap.region_type.encode())
+                    entry = "%s: %s" % (keymap.name, item.idname)
+                    if kind in kinds:
+                        placed.setdefault(kinds[kind], []).append(entry)
+                    elif keymap.region_type == 'WINDOW' and keymap.space_type == 'EMPTY':
+                        # Window and screen key maps: where the pointer is decides, any place.
+                        placed.setdefault("any place", []).append(entry)
+                    else:
+                        unplaced.append("%s (%s %s)" % (entry, keymap.space_type, keymap.region_type))
+            report["right-button items by place"] = {key: len(value) for key, value in placed.items()}
+            report["right-button items on canvases (their header menus, H4)"] = sorted(placed.get("canvas", []))
+            for entry in unplaced:
+                problems.append("DESK-2: a right-button item in a region no rule places: %s" % entry)
+            if len(placed.get("interface", [])) < 5:
+                problems.append("DESK-2: fewer than five right-button items found on interface; the sweep proves little")
+            return 0.5
+        if step == 2:
+            set_bool(subs["settings"], "desktop", True, 1500)
+            return 1.0
+        if step < 5:
+            return 0.5
+        window = bpy.context.window_manager.windows[0]
+        if "places" not in hold_state:
+            hold_state["places"] = _hold_places()
+            hold_state["results"] = report.setdefault("menus", {})
+            if len(hold_state["places"]) < 6:
+                problems.append("DESK-2: only %d of the six kinds of place found" % len(hold_state["places"]))
+        current = hold_state.pop("current", None)
+        if current:
+            opened = _menu_open()
+            hold_state["results"][current] = "menu" if opened else "nothing"
+            if not opened:
+                problems.append("DESK-2: a right-click on %s opened no menu" % current)
+            _simulate(window, 'ESC', 'PRESS', 4, 4)
+            _simulate(window, 'ESC', 'RELEASE', 4, 4)
+            return 0.5
+        if hold_state["places"]:
+            name, (x, y) = hold_state["places"].pop(0)
+            if _menu_open():
+                problems.append("DESK-2: a menu was still open before %s" % name)
+            _right_click(window, x, y)
+            hold_state["current"] = name
+            return 0.6
+        finish("done" if not problems else "error")
+        return None
+    except Exception:
+        report["error"] = traceback.format_exc()
+        finish("error")
+        return None
+    return 0.3
+
+
 def _touchstart_enter_for(idname):
     mode, name = _touchstart_mode(idname)
     _touchstart_enter(mode, name)
@@ -2958,5 +3922,7 @@ bpy.app.timers.register(_timed({"touch": tick_touch, "material": tick_material, 
                          "numinput": tick_numinput, "render": tick_render,
                          "fingers": tick_fingers, "undo": tick_undo,
                          "tolerance": tick_tolerance, "waiting": tick_waiting,
-                         "touchstart": tick_touchstart}.get(SCENARIO, tick_actions)),
+                         "touchstart": tick_touchstart, "jobs": tick_jobs,
+                         "renderprogress": tick_render_progress, "busy": tick_busy,
+                         "renderkeep": tick_render_keep, "desk": tick_desk, "hold": tick_hold}.get(SCENARIO, tick_actions)),
                         first_interval=1.0)
