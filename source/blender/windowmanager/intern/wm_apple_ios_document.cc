@@ -525,7 +525,7 @@ void WM_apple_ios_document_set_aside(bContext *C, const char *why)
   wmWindowManager *wm = CTX_wm_manager(C);
   Main *bmain = CTX_data_main(C);
   if (wm && bmain && WM_apple_ios_document_is_loaded() && (!wm->file_saved || bmain->recovered)) {
-    WM_autosave_write(wm, bmain);
+    WM_autosave_write(wm, bmain, &wm->runtime->reports);
   }
   wm_apple_ios_autosave_set_aside(document_path.c_str(), why);
 }
@@ -548,7 +548,7 @@ bool WM_apple_ios_document_reload_with_scripts(bContext *C)
   wmWindowManager *wm = CTX_wm_manager(C);
   Main *bmain = CTX_data_main(C);
   if (wm && bmain && (!wm->file_saved || bmain->recovered)) {
-    WM_autosave_write(wm, bmain);
+    WM_autosave_write(wm, bmain, &wm->runtime->reports);
   }
   document_open_with_scripts = true;
   return WM_apple_ios_document_command(C, wmDocumentCommand::Reload, "");
