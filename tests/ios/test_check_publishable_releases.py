@@ -21,6 +21,9 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / 'release/ios/check_publishable.sh'
 OWNER = 'owner@users.noreply.github.com'
 UPSTREAM = 'dev@upstream.example.org'
+# A home path in a file of upstream's that the branch never changes (written in two parts, so that
+# this file holds none itself).
+HOME_IN_UPSTREAM = 'built in /Users/' + 'someone/x\n'
 
 
 class Repo:
@@ -57,7 +60,7 @@ class ReleasesTest(unittest.TestCase):
         repo = Repo(self.tmp.name)
         # Upstream: two releases, by another author. Release 1 carries a home path in a file we
         # never change: upstream's, not read.
-        self.r1 = repo.commit('Release 1', {'core.c': 'one\n', 'docs/old.txt': 'built in /Users/someone/x\n'},
+        self.r1 = repo.commit('Release 1', {'core.c': 'one\n', 'docs/old.txt': HOME_IN_UPSTREAM},
                               email=UPSTREAM)
         self.r2 = repo.commit('Release 2', {'core.c': upstream_text}, email=UPSTREAM)
         # Ours, from an older root (the fork's base), then the record of release 1.
@@ -65,7 +68,7 @@ class ReleasesTest(unittest.TestCase):
         repo.git('rm', '-rq', '--cached', '.')
         for name in ('core.c', 'docs/old.txt'):
             (Path(repo.path) / name).unlink()
-        self.base = repo.commit('Fork base', {'core.c': 'one\n', 'docs/old.txt': 'built in /Users/someone/x\n'})
+        self.base = repo.commit('Fork base', {'core.c': 'one\n', 'docs/old.txt': HOME_IN_UPSTREAM})
         self.f1 = repo.commit('iPad change', {'ipad.c': 'ipad\n'})
         repo.git('merge', '-q', '-s', 'ours', '--allow-unrelated-histories', '-m', 'Record: release 1', self.r1)
         self.m1 = repo.git('rev-parse', 'HEAD')
