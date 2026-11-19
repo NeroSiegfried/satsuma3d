@@ -277,21 +277,21 @@ int UI_view2d_navigate_gizmo_parts(const ScrArea *area,
   }
   switch (area->spacetype) {
     case SPACE_SEQ:
-      if (static_cast<const SpaceSeq *>(area->spacedata.first)->gizmo_flag &
+      if (reinterpret_cast<const SpaceSeq *>(area->spacedata.first())->gizmo_flag &
           (SEQ_GIZMO_HIDE | SEQ_GIZMO_HIDE_NAVIGATE))
       {
         return 0;
       }
       break;
     case SPACE_IMAGE:
-      if (static_cast<const SpaceImage *>(area->spacedata.first)->gizmo_flag &
+      if (reinterpret_cast<const SpaceImage *>(area->spacedata.first())->gizmo_flag &
           (SI_GIZMO_HIDE | SI_GIZMO_HIDE_NAVIGATE))
       {
         return 0;
       }
       break;
     case SPACE_CLIP:
-      if (static_cast<const SpaceClip *>(area->spacedata.first)->gizmo_flag &
+      if (reinterpret_cast<const SpaceClip *>(area->spacedata.first())->gizmo_flag &
           (SCLIP_GIZMO_HIDE | SCLIP_GIZMO_HIDE_NAVIGATE))
       {
         return 0;

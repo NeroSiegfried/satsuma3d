@@ -19,7 +19,7 @@
 #  include <atomic>
 
 #  include "BLI_math_matrix.hh"
-#  include "BLI_math_vector.h"
+#  include "BLI_math_vector_c.hh"
 #  include "BLI_vector.hh"
 
 #  include "BKE_context.hh"
@@ -135,7 +135,7 @@ wmWindow *document_window(bContext *C)
     return win;
   }
   wmWindowManager *wm = CTX_wm_manager(C);
-  return wm ? static_cast<wmWindow *>(wm->windows.first) : nullptr;
+  return wm ? static_cast<wmWindow *>(wm->windows.first_) : nullptr;
 }
 
 /** The 3D view's main region at window coordinates `xy`, or null. */

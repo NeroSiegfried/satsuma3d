@@ -1188,7 +1188,7 @@ static void generate_subpass_inputs(GeneratedStreams &generated, const ShaderCre
       const std::string value = image + "_value";
       const bool layered = ELEM(
           input.img_type, ImageType::Float2DArray, ImageType::Int2DArray, ImageType::Uint2DArray);
-      const std::string layer = bool(info.builtins_ & BuiltinBits::LAYER) ?
+      const std::string layer = flag_is_set(info.builtins_combined(), BuiltinBits::LAYER) ?
                                     "mtl_vert_out.gpu_Layer" : "0";
       const std::string swizzle = std::string("xyzw").substr(0, to_component_count(input.type));
       generated.wrapper_class_members << "  " << input.type << " " << input.name << ";\n";

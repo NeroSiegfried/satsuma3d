@@ -40,19 +40,19 @@
 #include "BLT_translation.hh"
 #include "ED_render.hh"
 
-#include "BLI_fileops.h"
-#include "BLI_listbase.h"
+#include "BLI_fileops.hh"
+#include "BLI_listbase.hh"
 #include "BLI_map.hh"
-#include "BLI_math_vector.h"
+#include "BLI_math_vector_c.hh"
 #include "BLI_path_utils.hh"
-#include "BLI_string.h"
+#include "BLI_string.hh"
 #include "BLI_serialize.hh"
 #include "BLI_set.hh"
-#include "BLI_time.h"
-#include "BLI_timer.h"
+#include "BLI_time.hh"
+#include "BLI_timer.hh"
 #include "DNA_view3d_types.h"
 
-#include "BLI_math_color.h"
+#include "BLI_math_color_c.hh"
 #include "CLG_log.h"
 #include "GHOST_IWindow.hh"
 #include "GHOST_Mailbox.hh"
@@ -419,7 +419,7 @@ wmWindow *bridge_active_window(bContext *C)
   if (wm == nullptr) {
     return nullptr;
   }
-  return static_cast<wmWindow *>(wm->windows.first);
+  return static_cast<wmWindow *>(wm->windows.first_);
 }
 
 struct BridgeContextStore {
@@ -511,7 +511,7 @@ wmOperator *bridge_repeatable_operator(bContext *C)
   if (wm == nullptr) {
     return nullptr;
   }
-  for (wmOperator *op = static_cast<wmOperator *>(wm->runtime->operators.last); op; op = op->prev) {
+  for (wmOperator *op = static_cast<wmOperator *>(wm->runtime->operators.last_); op; op = op->prev) {
     if (op->type->flag & OPTYPE_REGISTER) {
       return WM_operator_repeat_check(C, op) ? op : nullptr;
     }
@@ -5709,7 +5709,7 @@ void bridge_apply_viewport_preferences(bContext *C)
   ScrArea *area = CTX_wm_area(C);
 
   if (area != nullptr && area->spacetype == SPACE_VIEW3D) {
-    View3D *v3d = static_cast<View3D *>(area->spacedata.first);
+    View3D *v3d = static_cast<View3D *>(area->spacedata.first_);
     if (v3d != nullptr) {
       if (v3d->gizmo_flag & (V3D_GIZMO_HIDE | V3D_GIZMO_HIDE_NAVIGATE)) {
         refresh_gizmo_map = true;
@@ -6399,6 +6399,8 @@ static NativeTouchKind bridge_touch_main_kind(const eSpace_Type space)
     /* Buttons, panels, lists and text: interface, which a finger presses and scrolls. */
     case SPACE_PROPERTIES:
     case SPACE_USERPREF:
+    /* Project settings (5.3), a Preferences-like editor of buttons. */
+    case SPACE_PROJECT:
     case SPACE_TOPBAR:
     case SPACE_STATUSBAR:
     case SPACE_OUTLINER:
@@ -7079,7 +7081,7 @@ double WM_native_ui_engine_idle_seconds(bContext *C)
     }
     ED_screen_areas_iter (&win, screen, area) {
       if (area->spacetype == SPACE_VIEW3D) {
-        const View3D *v3d = static_cast<const View3D *>(area->spacedata.first);
+        const View3D *v3d = static_cast<const View3D *>(area->spacedata.first_);
         if (v3d && ELEM(v3d->shading.type, OB_MATERIAL, OB_RENDER)) {
           return 0.0;
         }
@@ -7364,7 +7366,7 @@ void WM_native_ui_flush_commands(bContext *C)
     /* Dragging a material or a modifier, the object it would drop on is highlighted as Pencil
      * hover highlights it. */
     const wmDrag *drag = window ?
-                             static_cast<const wmDrag *>(CTX_wm_manager(C)->runtime->drags.first) :
+                             CTX_wm_manager(C)->runtime->drags.first_as<const wmDrag>() :
                              nullptr;
     const bool drag_to_object = drag && region &&
                                 (WM_drag_is_ID_type(drag, ID_MA) ||

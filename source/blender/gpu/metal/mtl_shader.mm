@@ -176,7 +176,7 @@ const shader::ShaderCreateInfo &MTLShader::patch_create_info(
     if (patched_info_ == nullptr) {
       patched_info_ = std::make_unique<PatchedShaderCreateInfo>(original_info);
     }
-    patched_info_->info.builtins_ |= BuiltinBits::FRAG_COORD;
+    patched_info_->info.builtins(BuiltinBits::FRAG_COORD);
     for (const ShaderCreateInfo::SubpassIn &input : original_info.subpass_inputs_) {
       patched_info_->names.append(
           std::make_unique<std::string>("mtl_subpass_image_" + std::to_string(input.index)));

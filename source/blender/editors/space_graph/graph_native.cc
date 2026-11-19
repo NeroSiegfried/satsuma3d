@@ -18,11 +18,11 @@
 
 #include "MEM_guardedalloc.h"
 
-#include "BLI_listbase.h"
+#include "BLI_listbase.hh"
 #include "BLI_serialize.hh"
-#include "BLI_string.h"
+#include "BLI_string.hh"
 #include "BLI_string_ref.hh"
-#include "BLI_string_utf8.h"
+#include "BLI_string_utf8.hh"
 
 #include "DNA_anim_types.h"
 #include "DNA_curve_types.h"
@@ -82,7 +82,7 @@ struct GraphSpaceContext {
     previous_area = CTX_wm_area(C);
     previous_region = CTX_wm_region(C);
     ScrArea *area = native_graph_area(C);
-    space = static_cast<SpaceGraph *>(area->spacedata.first);
+    space = area->spacedata.first_as<SpaceGraph>();
     space->mode = SIPO_MODE_ANIMATION;
     if (state) {
       const bool only_selected = state->lookup_int("only_selected").value_or(1);
@@ -176,7 +176,7 @@ int key_flags(const BezTriple &bezt)
  * modifiers change their shape. */
 bool needs_samples(const FCurve &fcu)
 {
-  if (fcu.modifiers.first || fcu.totvert == 0) {
+  if (fcu.modifiers.first() || fcu.totvert == 0) {
     return true;
   }
   for (int i = 0; i + 1 < fcu.totvert; i++) {
@@ -264,7 +264,7 @@ std::shared_ptr<DictionaryValue> read_curves(bContext *C, const DictionaryValue 
   bool cacheable = true;
   for (bAnimListElem *ale : curves.items) {
     const FCurve &fcu = *static_cast<const FCurve *>(ale->key_data);
-    cacheable &= fcu.modifiers.first == nullptr;
+    cacheable &= fcu.modifiers.first() == nullptr;
     fingerprint.add(ale->id);
     if (ale->id) {
       fingerprint.add(ale->id->name, strlen(ale->id->name));
@@ -273,8 +273,8 @@ std::shared_ptr<DictionaryValue> read_curves(bContext *C, const DictionaryValue 
     fingerprint.add(fcu.extend);
     fingerprint.add(fcu.color);
     fingerprint.add(fcu.array_index);
-    if (fcu.rna_path) {
-      fingerprint.add(fcu.rna_path, strlen(fcu.rna_path));
+    if (!fcu.rna_path().is_empty()) {
+      fingerprint.add(fcu.rna_path().c_str(), fcu.rna_path().size());
     }
     fingerprint.add(fcu.totvert);
     if (fcu.bezt) {

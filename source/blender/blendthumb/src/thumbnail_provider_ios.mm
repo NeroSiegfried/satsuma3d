@@ -14,7 +14,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 
-#include "BLI_filereader.h"
+#include "BLI_filereader.hh"
 #include "blendthumb.hh"
 
 @interface ThumbnailProvider : QLThumbnailProvider

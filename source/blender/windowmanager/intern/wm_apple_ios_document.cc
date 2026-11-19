@@ -25,15 +25,15 @@
 #  include "BKE_main.hh"
 #  include "BKE_object.hh"
 #  include "BKE_report.hh"
-#  include "BLI_fileops.h"
-#  include "BLI_fileops_types.h"
-#  include "BLI_listbase.h"
+#  include "BLI_fileops.hh"
+#  include "BLI_fileops_types.hh"
+#  include "BLI_listbase.hh"
 #  include "BLI_listbase_iterator.hh"
 #  include "BLI_math_matrix.hh"
-#  include "BLI_math_vector.h"
+#  include "BLI_math_vector_c.hh"
 #  include "BLI_math_vector.hh"
 #  include "BLI_path_utils.hh"
-#  include "BLI_string.h"
+#  include "BLI_string.hh"
 #  include "BLI_string_ref.hh"
 #  include "DEG_depsgraph_query.hh"
 #  include "DNA_image_types.h"
@@ -301,7 +301,7 @@ void WM_apple_ios_autosave_now(bContext *C)
 static bool wm_document_operator(bContext *C, const char *idname, PointerRNA *props)
 {
   wmWindowManager *wm = CTX_wm_manager(C);
-  wmWindow *win = wm ? static_cast<wmWindow *>(wm->windows.first) : nullptr;
+  wmWindow *win = wm ? static_cast<wmWindow *>(wm->windows.first_) : nullptr;
   if (win == nullptr) {
     return false;
   }
@@ -368,7 +368,7 @@ bool WM_apple_ios_document_open(bContext *C,
 static bool wm_document_write(bContext *C, const char *filepath, const bool preview)
 {
   wmWindowManager *wm = CTX_wm_manager(C);
-  wmWindow *win = wm ? static_cast<wmWindow *>(wm->windows.first) : nullptr;
+  wmWindow *win = wm ? static_cast<wmWindow *>(wm->windows.first_) : nullptr;
   wmWindow *win_prev = CTX_wm_window(C);
   if (win) {
     CTX_wm_window_set(C, win);

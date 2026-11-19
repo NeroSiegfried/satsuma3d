@@ -511,7 +511,7 @@ static wmOperatorStatus transform_modal(bContext *C, wmOperator *op, const wmEve
 static TransInfo *modal_constraint_data(wmOperator *op)
 {
   /* Modal macros keep their currently running child in opm (e.g. extrude/move). */
-  while (op && op->type && op->type->macro.first) {
+  while (op && op->type && op->type->macro.first()) {
     op = op->opm;
   }
   if (!op || !op->type || op->type->modal != transform_modal || !op->customdata) {

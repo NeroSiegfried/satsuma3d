@@ -301,9 +301,11 @@ void MTLVertBuf::copy_sub(VertBuf &source_buf,
 
   /* Flush copied data back to the host-side buffer, if one exists.
    * Ensures data and cache coherency for managed MTLBuffers. */
+#if MTL_BACKEND_SUPPORTS_MANAGED_BUFFERS
   if (dst_buf.storageMode == MTLStorageModeManaged) {
     [enc synchronizeResource:dst_buf];
   }
+#endif
 
   /* Flag as in-use, as contents are in use by the GPU. */
   this->flag_used();

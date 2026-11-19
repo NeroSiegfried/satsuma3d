@@ -108,7 +108,7 @@ static bool gizmo_preselect_base_valid(const bContext *C, Span<Base *> bases, co
     return false;
   }
   BKE_view_layer_synced_ensure(*CTX_data_main(C), scene, view_layer);
-  for (Base *base = (Base *)BKE_view_layer_object_bases_get(view_layer)->first; base; base = base->next) {
+  for (Base *base = BKE_view_layer_object_bases_get(view_layer)->first(); base; base = base->next) {
     if (base == bases[index]) {
       return base->object != nullptr && BKE_editmesh_from_object(base->object) != nullptr;
     }

@@ -486,7 +486,7 @@ int ED_view3d_navigate_gizmo_parts(const ScrArea *area,
     return 0;
   }
   /* As the group's poll has it: nothing shows while the gizmos are off. */
-  const View3D *v3d = static_cast<const View3D *>(area->spacedata.first);
+  const View3D *v3d = static_cast<const View3D *>(area->spacedata.first_);
   if ((((U.uiflag & USER_SHOW_GIZMO_NAVIGATE) == 0) &&
        (U.mini_axis_type != USER_MINI_AXIS_TYPE_GIZMO)) ||
       (v3d->gizmo_flag & (V3D_GIZMO_HIDE | V3D_GIZMO_HIDE_NAVIGATE)))

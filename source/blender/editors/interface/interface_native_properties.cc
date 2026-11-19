@@ -8,7 +8,7 @@
  * Blender's panels as the controls of views for a platform's own interface, see
  * `interface_native.hh`: written from the buttons Blender draws, and edited as they are.
  */
-#include "BKE_animsys.h"
+#include "BKE_animsys.hh"
 #include "BKE_colorband.hh"
 #include "BKE_appdir.hh"
 #include "BKE_context.hh"
@@ -20,8 +20,8 @@
 #include "BKE_studiolight.h"
 #include "BKE_main.hh"
 #include "BKE_modifier.hh"
-#include "BLI_string.h"
-#include "BLI_math_vector.h"
+#include "BLI_string.hh"
+#include "BLI_math_vector_c.hh"
 #include "DNA_node_types.h"
 #include "DNA_material_types.h"
 #include "BKE_object.hh"
@@ -40,8 +40,8 @@
 #include "BKE_workspace.hh"
 #include "BKE_vfont.hh"
 #include "BLI_array.hh"
-#include "BLI_listbase.h"
-#include "BLI_rect.h"
+#include "BLI_listbase.hh"
+#include "BLI_rect.hh"
 #include "BLI_serialize.hh"
 #include "DEG_depsgraph.hh"
 #include "DEG_depsgraph_build.hh"
@@ -56,7 +56,7 @@
 #include "DNA_workspace_types.h"
 #include "ED_buttons.hh"
 #include "ED_node.hh"
-#include "BLI_fileops.h"
+#include "BLI_fileops.hh"
 #include "BLI_hash_mm2a.hh"
 #include "BKE_scene_runtime.hh"
 #include "BKE_image_format.hh"
@@ -312,7 +312,7 @@ SelectedOthers selected_others(bContext *C, Button &but)
       continue;
     }
     /* Items sharing the data shown (e.g. two objects with one mesh) have it, the rest don't. */
-    PointerRNA resolved = PointerRNA_NULL;
+    PointerRNA resolved = PointerRNA();
     PropertyRNA *resolved_prop = nullptr;
     if (use_path_from_id) {
       PointerRNA id_ptr = RNA_id_pointer_create(link.owner_id);
@@ -785,7 +785,7 @@ bool set_property(bContext *C,
       if (!value || !RNA_struct_is_ID(RNA_property_pointer_type(ptr, prop))) {
         return false;
       }
-      PointerRNA target = PointerRNA_NULL;
+      PointerRNA target = PointerRNA();
       if (!value->empty()) {
         ID *id;
         FOREACH_MAIN_ID_BEGIN (CTX_data_main(C), id) {
@@ -822,7 +822,7 @@ bool set_property(bContext *C,
     button_apply_native(C, &but, !dragging && phase != "cancel");
     but.rnaindex = but_index;
     if (dragging) {
-      const bool undo = ptr->owner_id && RNA_struct_undo_check(ptr->type);
+      const bool undo = ptr->owner_id && RNA_property_undo_check(prop, ptr->type);
       native_property_interaction.token = token;
       native_property_interaction.undo_name = undo ? RNA_property_ui_name(prop) : "";
     }
@@ -1167,7 +1167,7 @@ bool apply_id_template(bContext *C,
         }
       }
     }
-    PointerRNA target_ptr = target ? RNA_id_pointer_create(target) : PointerRNA_NULL;
+    PointerRNA target_ptr = target ? RNA_id_pointer_create(target) : PointerRNA();
     if (!target || !RNA_property_pointer_poll(&ptr, prop, &target_ptr)) {
       return false;
     }
@@ -1181,7 +1181,7 @@ bool apply_id_template(bContext *C,
     if (!id || (RNA_property_flag(prop) & PROP_NEVER_NULL)) {
       return false;
     }
-    RNA_property_pointer_set(&ptr, prop, PointerRNA_NULL, nullptr);
+    RNA_property_pointer_set(&ptr, prop, PointerRNA(), nullptr);
     RNA_property_update(C, &ptr, prop);
     undo_name = "Unlink Data-Block";
   }
@@ -1288,7 +1288,7 @@ void finish_pending_new_id(bContext *C, PendingNewID &pending)
       }
     }
   }
-  PointerRNA created_ptr = created ? RNA_id_pointer_create(created) : PointerRNA_NULL;
+  PointerRNA created_ptr = created ? RNA_id_pointer_create(created) : PointerRNA();
   if (created && RNA_property_pointer_get(&pending.ptr, pending.prop).owner_id != created &&
       RNA_property_pointer_poll(&pending.ptr, pending.prop, &created_ptr))
   {
@@ -4318,7 +4318,7 @@ ScrArea *native_node_area(bContext *C)
 
 SpaceNode *native_node_space(bContext *C, const NativeNodeTree &shown)
 {
-  SpaceNode *space = static_cast<SpaceNode *>(native_node_area(C)->spacedata.first);
+  SpaceNode *space = native_node_area(C)->spacedata.first_as<SpaceNode>();
   /* As #ED_node_tree_start and #ED_node_tree_push set it up, without their notifiers. */
   for (bNodeTreePath &path : space->treepath.items_mutable()) {
     MEM_delete(&path);
@@ -4710,7 +4710,7 @@ void project_node(bNodeTree &tree,
         time = node_log->execution_time;
         if (!node_log->warnings.is_empty()) {
           auto warnings = item.append_array("warnings");
-          for (const nodes::eval_log::NodeWarning &warning : node_log->warnings) {
+          for (const nodes::NodeWarning &warning : node_log->warnings) {
             auto entry = warnings->append_dict();
             entry->append_str("message", warning.message);
             entry->append_str("type", warning.type == nodes::NodeWarningType::Error   ? "ERROR" :
@@ -5469,7 +5469,7 @@ std::optional<std::string> apply_node_action(bContext *C, bNodeTree &tree, const
   if (action == "preview" && node) {
     node->flag ^= NODE_PREVIEW;
     if (tree.type == NTREE_COMPOSIT) {
-      ED_node_compositor_job(CTX_data_main(C), CTX_data_scene(C), CTX_data_view_layer(C));
+      ED_node_compositor_job(CTX_data_main(C), CTX_data_scene(C), CTX_data_view_layer(C), true);
     }
     WM_event_add_notifier(C, NC_NODE | NA_EDITED, &tree);
     return std::string("Toggle Node Preview");
@@ -5593,7 +5593,7 @@ std::optional<std::string> apply_node_action(bContext *C, bNodeTree &tree, const
     }
     BKE_main_ensure_invariants(*CTX_data_main(C), tree.id);
     if (tree.type == NTREE_COMPOSIT) {
-      ED_node_compositor_job(CTX_data_main(C), CTX_data_scene(C), CTX_data_view_layer(C));
+      ED_node_compositor_job(CTX_data_main(C), CTX_data_scene(C), CTX_data_view_layer(C), true);
     }
     /* Only a finished operator has pushed its own undo step. */
     return std::string((status & OPERATOR_FINISHED) ? "" : ot->name);
@@ -5643,8 +5643,8 @@ std::optional<std::string> apply_node_action(bContext *C, bNodeTree &tree, const
       if (name.empty()) {
         return std::nullopt;
       }
-      MEM_SAFE_DELETE(item->name);
-      item->name = BLI_strdup(name.c_str());
+      MEM_SAFE_DELETE(item->name_);
+      item->name_ = BLI_strdup(name.c_str());
       interface.tag_item_property_changed();
     }
     else {
@@ -5687,7 +5687,7 @@ std::optional<std::string> apply_node_action(bContext *C, bNodeTree &tree, const
 void native_nodes_compositor_job(bContext *C)
 {
   if (CTX_data_scene(C) && CTX_data_scene(C)->compositing_node_group) {
-    ED_node_compositor_job(CTX_data_main(C), CTX_data_scene(C), CTX_data_view_layer(C));
+    ED_node_compositor_job(CTX_data_main(C), CTX_data_scene(C), CTX_data_view_layer(C), true);
   }
 }
 
@@ -5715,7 +5715,7 @@ std::string nodes_edit(bContext *C, NodesData & /*data*/, const DictionaryValue 
   WM_event_add_notifier(C, NC_NODE | NA_EDITED, shown.tree);
   if (shown.root->type == NTREE_COMPOSIT && query.lookup_str("phase").value_or("") != "update") {
     /* The backdrop and previews follow, as in Blender's editor. */
-    ED_node_compositor_job(CTX_data_main(C), CTX_data_scene(C), CTX_data_view_layer(C));
+    ED_node_compositor_job(CTX_data_main(C), CTX_data_scene(C), CTX_data_view_layer(C), true);
   }
   return "";
 }
@@ -5738,7 +5738,7 @@ std::string nodes_edit_control(bContext *C, NodesData &data, const EditRequest &
   }
   WM_event_add_notifier(C, NC_NODE | NA_EDITED, shown.tree);
   if (shown.root && shown.root->type == NTREE_COMPOSIT && request.phase != "update") {
-    ED_node_compositor_job(CTX_data_main(C), CTX_data_scene(C), CTX_data_view_layer(C));
+    ED_node_compositor_job(CTX_data_main(C), CTX_data_scene(C), CTX_data_view_layer(C), true);
   }
   return "";
 }
@@ -5805,7 +5805,7 @@ void nodes_write(bContext *C, NodesData &data, ViewBuilder &builder)
   NodeReadContext read;
   read.space = node_space->space;
   read.scene = CTX_data_scene(C);
-  read.parent_key = static_cast<bNodeTreePath *>(read.space->treepath.last)->parent_key;
+  read.parent_key = read.space->treepath.last_as<bNodeTreePath>()->parent_key;
   if (tree.type == NTREE_GEOMETRY) {
     read.geo_logs = nodes::eval_log::NodesEvalLog::get_contextual_tree_logs(*read.space);
     read.geo_logs.foreach_tree_log([&](nodes::eval_log::NodeTreeLog &log) {
@@ -5837,7 +5837,7 @@ void nodes_write(bContext *C, NodesData &data, ViewBuilder &builder)
       if (!from || !from->is_reroute()) {
         return from != nullptr && !link->is_muted();
       }
-      const bNodeSocket *through = static_cast<const bNodeSocket *>(from->inputs.first);
+      const bNodeSocket *through = from->inputs.first_as<const bNodeSocket>();
       link = through ? through->link : nullptr;
     }
     return false;
@@ -5889,7 +5889,7 @@ void nodes_write(bContext *C, NodesData &data, ViewBuilder &builder)
         const auto &socket = reinterpret_cast<const bNodeTreeInterfaceSocket &>(candidate);
         auto entry = interface->append_dict();
         entry->append_str("identifier", socket.identifier ? socket.identifier : "");
-        entry->append_str("name", socket.name ? socket.name : "");
+        entry->append_str("name", socket.name().c_str());
         entry->append_str("type", socket.socket_type ? socket.socket_type : "");
         entry->append_int("output", (socket.flag & NODE_INTERFACE_SOCKET_OUTPUT) != 0);
         if (bke::bNodeSocketType *type = socket.socket_type ? bke::node_socket_type_find(socket.socket_type) : nullptr) {

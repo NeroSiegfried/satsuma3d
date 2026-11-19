@@ -17,7 +17,7 @@
 
 #include "GHOST_IOSRuntime.hh"
 
-#include "BLI_utildefines.h"
+#include "BLI_utildefines.hh"
 
 #include "MEM_guardedalloc.h"
 

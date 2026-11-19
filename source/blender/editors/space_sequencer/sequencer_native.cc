@@ -20,12 +20,12 @@
 
 #include "MEM_guardedalloc.h"
 
-#include "BLI_fileops.h"
-#include "BLI_listbase.h"
-#include "BLI_math_base.h"
-#include "BLI_math_vector.h"
+#include "BLI_fileops.hh"
+#include "BLI_listbase.hh"
+#include "BLI_math_base_c.hh"
+#include "BLI_math_vector_c.hh"
 #include "BLI_serialize.hh"
-#include "BLI_string.h"
+#include "BLI_string.hh"
 #include "BLI_string_ref.hh"
 #include "BLI_set.hh"
 #include "BLI_vector.hh"
@@ -846,11 +846,12 @@ std::optional<std::string> apply_edit(bContext *C, const DictionaryValue &query)
     const int start = int(query.lookup_int("start").value_or(strip->left_handle()));
     const int channel = int(query.lookup_int("channel").value_or(strip->channel));
     seq::transform_translate_strip(scene, strip, start - strip->left_handle());
-    seq::strip_channel_set(strip, max_ii(1, channel));
+    strip->channel_set(max_ii(1, channel));
     if (seq::transform_test_overlap(scene, seq::active_seqbase_get(seq::editing_get(scene)), strip))
     {
-      seq::transform_seqbase_shuffle(seq::active_seqbase_get(seq::editing_get(scene)), strip,
-                                     scene);
+      /* 5.3: `transform_seqbase_shuffle` became `transform_shuffle_vertical` (ROUND7 trial). */
+      seq::transform_shuffle_vertical(seq::active_seqbase_get(seq::editing_get(scene)), {strip},
+                                      scene);
     }
     DEG_id_tag_update(&scene->id, ID_RECALC_SEQUENCER_STRIPS);
     sync_scene(C);

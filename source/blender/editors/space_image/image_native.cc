@@ -18,10 +18,10 @@
 
 #include "MEM_guardedalloc.h"
 
-#include "BLI_listbase.h"
+#include "BLI_listbase.hh"
 #include "BLI_math_vector_types.hh"
 #include "BLI_serialize.hh"
-#include "BLI_string.h"
+#include "BLI_string.hh"
 
 #include "DNA_image_types.h"
 #include "DNA_material_types.h"
@@ -38,7 +38,7 @@
 #include "BKE_editmesh.hh"
 #include "BKE_image.hh"
 #include "BKE_image_format.hh"
-#include "BKE_image_partial_update.hh"
+#include "IMB_partial_update.hh"
 #include "BKE_lib_id.hh"
 #include "BKE_main.hh"
 #include "BKE_material.hh"
@@ -73,7 +73,6 @@ std::string native_id_preview_path(bContext *C, ID *id);
 namespace blender::ed::image {
 
 using namespace io::serialize;
-using namespace bke::image::partial_update;
 
 namespace {
 
@@ -192,7 +191,7 @@ struct ImageSpaceContext {
     previous_area = CTX_wm_area(C);
     previous_region = CTX_wm_region(C);
     ScrArea *area = native_image_area(C);
-    SpaceImage *sima = static_cast<SpaceImage *>(area->spacedata.first);
+    SpaceImage *sima = static_cast<SpaceImage *>(area->spacedata.first_);
     sima->image = image;
     sima->mode = SI_MODE_PAINT;
     /* Other editors update as it paints, as with Blender's Lock. */
@@ -552,19 +551,16 @@ std::string native_image_edit(bContext *C, const DictionaryValue &edit)
 
 bool native_image_pixels(bContext *C, const DictionaryValue &state, NativeImagePixels &r_pixels)
 {
-  /* Changes since the last picture sent, as the Image Editor's drawing follows them. */
-  static PartialUpdateUser *changes = nullptr;
+  /* Changes since the last picture sent, as the Image Editor's drawing follows them. 5.3 replaced
+   * the per-user partial update API with changesets on the image buffer (ROUND7 trial). */
+  static imbuf::ChangesetID changes_seen{};
   static uint32_t changes_image = 0;
   static bool sent_none = false;
 
   Image *ima = shown_image(C, &state);
   Scene *scene = CTX_data_scene(C);
   if (!ima || !scene) {
-    if (changes) {
-      BKE_image_partial_update_free(changes);
-      changes = nullptr;
-      changes_image = 0;
-    }
+    changes_image = 0;
     const bool send = !sent_none;
     sent_none = true;
     r_pixels = {};
@@ -572,23 +568,24 @@ bool native_image_pixels(bContext *C, const DictionaryValue &state, NativeImageP
   }
   bool changed = sent_none;
   sent_none = false;
-  if (!changes || changes_image != ima->id.session_uid) {
-    if (changes) {
-      BKE_image_partial_update_free(changes);
-    }
-    changes = BKE_image_partial_update_create(ima);
+  if (changes_image != ima->id.session_uid) {
     changes_image = ima->id.session_uid;
     changed = true;
   }
-  if (BKE_image_partial_update_collect_changes(ima, changes) !=
-      ePartialUpdateCollectResult::NoChangesDetected)
   {
-    changed = true;
-    PartialUpdateRegion region;
-    while (BKE_image_partial_update_get_next_change(changes, &region) ==
-           ePartialUpdateIterResult::ChangeAvailable)
-    {
+    void *lock_changes;
+    ImageUser user_changes = {};
+    ImBuf *ibuf_changes = BKE_image_acquire_ibuf(ima, &user_changes, &lock_changes);
+    if (ibuf_changes) {
+      IMB_partial_update_flush(ibuf_changes);
+      if (IMB_partial_update_collect(ibuf_changes, changes_seen).kind !=
+          imbuf::partial_update::Changes::Kind::None)
+      {
+        changed = true;
+      }
     }
+    BKE_image_release_ibuf(ima, ibuf_changes, lock_changes);
+    changes_seen = IMB_partial_update_changeset_id_current();
   }
   if (!changed) {
     return false;
@@ -669,7 +666,7 @@ NativeImageUVs native_image_uvs(bContext *C)
     if (offsets.uv == -1) {
       return uvs;
     }
-    BMFace *active = EDBM_uv_active_face_get(em, false, false);
+    BMFace *active = EDBM_uv_active_face_get(mesh, false, false);
     BMFace *face;
     BMIter iter;
     BM_ITER_MESH (face, &iter, bm, BM_FACES_OF_MESH) {

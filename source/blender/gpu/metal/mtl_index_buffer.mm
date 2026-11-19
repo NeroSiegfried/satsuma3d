@@ -259,9 +259,11 @@ void MTLIndexBuf::copy_sub(IndexBuf &source_buf,
       destinationOffset:dst_offset
                    size:copy_size];
 
+#if MTL_BACKEND_SUPPORTS_MANAGED_BUFFERS
   if (dst_buf.storageMode == MTLStorageModeManaged) {
     [enc synchronizeResource:dst_buf];
   }
+#endif
 
   /* Invalidate patched/optimized buffers. */
   this->free_optimized_buffer();

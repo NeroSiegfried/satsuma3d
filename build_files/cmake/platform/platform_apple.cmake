@@ -394,8 +394,6 @@ if(WITH_CODEC_FFMPEG)
     mp3lame ogg opus swresample swscale
     theora theoradec theoraenc vorbis vorbisenc
     vorbisfile vpx x264)
-  # Frameworks used by FFmpeg's VideoToolbox support (5.3.0; on the iPad too).
-  string(APPEND PLATFORM_LINKFLAGS " -framework VideoToolbox -framework CoreMedia -framework CoreVideo")
   if(EXISTS ${LIBDIR}/ffmpeg/lib/libx265.a OR EXISTS ${LIBDIR}/x265/lib/libx265.a)
     list(APPEND FFMPEG_FIND_COMPONENTS x265)
   endif()
@@ -441,6 +439,9 @@ else()
     "-fexceptions -framework CoreServices -framework Foundation -framework IOKit -framework AppKit -framework Cocoa -framework Carbon -framework AudioUnit -framework AudioToolbox -framework CoreAudio -framework Metal -framework QuartzCore"
   )
   string(APPEND PLATFORM_LINKFLAGS " -framework CoreImage -framework OpenGL")
+  # Frameworks used by FFmpeg's VideoToolbox support (5.3.0). Here, because the iPad's split sets
+  # PLATFORM_LINKFLAGS after the FFmpeg section.
+  string(APPEND PLATFORM_LINKFLAGS " -framework VideoToolbox -framework CoreMedia -framework CoreVideo")
 
   if(WITH_OPENIMAGEDENOISE)
     if("${CMAKE_OSX_ARCHITECTURES}" STREQUAL "arm64")

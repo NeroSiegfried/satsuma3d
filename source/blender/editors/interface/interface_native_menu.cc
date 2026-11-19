@@ -161,7 +161,7 @@ struct Invocation {
         RNA_property_enum_set(&rnapoin, rnaprop, value);
       }
       RNA_property_update(C, &rnapoin, rnaprop);
-      if (rnapoin.owner_id && RNA_struct_undo_check(rnapoin.type)) {
+      if (rnapoin.owner_id && RNA_property_undo_check(rnaprop, rnapoin.type)) {
         ED_undo_push(C, title.c_str());
       }
     }

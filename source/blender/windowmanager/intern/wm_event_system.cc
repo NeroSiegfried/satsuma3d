@@ -1082,7 +1082,7 @@ void WM_reports_from_reports_move(wmWindowManager *wm, ReportList *reports)
   if (native && native->reports_added) {
     /* From information up: the interface chooses how to show each kind. */
     native->reports_added(wm->runtime->winactive ? wm->runtime->winactive :
-                                                   static_cast<wmWindow *>(wm->windows.first),
+                                                   static_cast<wmWindow *>(wm->windows.first_),
                           reports,
                           RPT_INFO);
   }

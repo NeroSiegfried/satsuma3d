@@ -15,7 +15,7 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 
-#include "BLI_utildefines.h"
+#include "BLI_utildefines.hh"
 
 #include "GHOST_IOSNativeInterface.hh"
 #include "GHOST_IOSRuntime.hh"

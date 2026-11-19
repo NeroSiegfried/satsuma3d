@@ -1113,7 +1113,7 @@ void ED_image_paint_native_end(bContext *C, const bool cancel)
     }
   }
   paint_2d_redraw(C, stroke.handle, true);
-  paint_2d_stroke_done(stroke.handle);
+  paint_2d_stroke_done(stroke.handle, nullptr);
   if (brush) {
     BKE_brush_alpha_set(paint, brush, stroke.start_alpha);
   }
