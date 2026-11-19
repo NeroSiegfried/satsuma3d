@@ -141,8 +141,14 @@ static void wm_block_splash_image_roundcorners_add(ImBuf *ibuf)
 /* Composite the Blender logo over a project splash image. */
 static void wm_project_splash_logo_add(ImBuf *ibuf)
 {
+  /* A native interface's app puts its own mark there: Blender's logo marks only Blender's own
+   * splash and Blender files (ROUND5 9G.2, ROUND7 R7-14), and the app has no splash of Blender's
+   * (#wm_splash_invoke). */
+  const wmNativeInterface *native = WM_native_interface();
+  const bool app = native && native->about_show;
+  const int mark = app ? int(ICON_SATSUMA_GLYPH) : int(ICON_BLENDER_LOGO_LARGE);
   /* Magic numbers match logo positioning and size in default splash image. */
-  ImBuf *logo = ui::svg_icon_bitmap(ICON_BLENDER_LOGO_LARGE, ibuf->x * 0.127f, false);
+  ImBuf *logo = ui::svg_icon_bitmap(mark, ibuf->x * 0.127f, false);
   if (logo == nullptr) {
     return;
   }
