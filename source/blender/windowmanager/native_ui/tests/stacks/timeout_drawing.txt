@@ -1,0 +1,13 @@
+Made up for the classifier's test (ROUND7 U1 C2): a main thread busy drawing, waiting for the GPU, not for a person.
+Call graph:
+    2191 Thread_6022203   DispatchQueue_1: com.apple.main-thread  (serial)
+    + 2191 start  (in dyld) + 6652  [0x18b520d7c]
+    +   2191 main  (in Blender) + 1076  [0x102ffa854]
+    +     2191 blender::WM_main(blender::bContext*)  (in Blender) + 28  [0x104150c40]
+    +       2191 blender::wm_draw_update(blender::bContext*)  (in Blender) + 412  [0x1041a1000]
+    +         2191 blender::wm_draw_window(blender::bContext*, blender::wmWindow*)  (in Blender) + 220  [0x1041a2000]
+    +           2191 blender::gpu::MTLContext::end_frame()  (in Blender) + 88  [0x104900000]
+    +             2191 -[_MTLCommandBuffer waitUntilCompleted]  (in Metal) + 84  [0x19a000000]
+    +               2191 __psynch_cvwait  (in libsystem_kernel.dylib) + 8  [0x18b8e0000]
+
+Total number in stack (recursive counted multiple, when >=5):
