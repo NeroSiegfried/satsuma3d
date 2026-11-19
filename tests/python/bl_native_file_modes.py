@@ -69,6 +69,10 @@ WITHOUT_CHECK_EXISTING = {
     "wm.native_link_append": "open",
     "wm.previews_batch_clear": "open",
     "wm.previews_batch_generate": "open",
+    # 5.3's own (ROUND7 UF): a collection's importer asks for the file it imports; a project is a
+    # folder (the native shell does not offer projects, ROUND7 A6).
+    "collection.importer_add": "open",
+    "project.new": "directory",
     # Folders.
     "preferences.script_directory_add": "directory",
     # Never a selector.

@@ -1535,7 +1535,7 @@ check('AVAssetWriter' not in render_swift and 'BlenderRender.start(' in render_s
       'Save Frames to Files…' in render_swift and '"Stop Rendering?"' in render_swift and
       'NativeViews.shared.outcome(of: sent)' in render_swift and
       'ELEM(verb, "image", "animation", "continue", "video")' in bridge_text and
-      'WM_jobs_has_running(wm)' in bridge_text and
+      'WM_jobs_has_running(wm, nullptr, WM_JOB_TYPE_ANY)' in bridge_text and
       'def make_video(' in render_py and 'MANIFEST = "Render.json"' in render_py,
       "R6 BUSY-3: renders keep their frames, continue, make videos with FFmpeg, and ask before losing work")
 

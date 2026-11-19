@@ -40,7 +40,8 @@ for name in os.listdir(intern):
         if "IDTypeInfo IDType_" not in text:
             continue
         for type_name, plural in re.findall(
-                r'/\*name\*/ "(\w+)",\s*/\*name_plural\*/ (?:N_\()?"(\w+)"', text):
+                # 5.1's `/*name*/ "Object",` and 5.3's designated `.name = "Object",` alike.
+                r'(?:/\*name\*/ |\.name = )"(\w+)",\s*(?:/\*name_plural\*/ |\.name_plural = )(?:N_\()?"(\w+)"', text):
             pairs[plural] = type_name
 check(len(pairs) >= 35, "blenkernel's data-block types were read (%d)" % len(pairs))
 wrong = {plural: (name, pairs.get(plural)) for plural, name in native_files.ID_TYPE_NAMES.items()
