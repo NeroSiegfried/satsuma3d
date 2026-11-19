@@ -695,8 +695,21 @@ class UploadScriptTest(unittest.TestCase):
         script = self.repo / 'release/ios/upload_testflight.sh'
         script.parent.mkdir(parents=True)
         script.write_text(self.SCRIPT.read_text())
-        for name in ('check_no_encryption_library.py', 'reviewed_ciphers.txt'):
+        for name in ('check_no_encryption_library.py', 'reviewed_ciphers.txt', 'check_library_set.py'):
             (script.parent / name).write_text((self.SCRIPT.parent / name).read_text())
+        # ROUND7 U1 B1: a made-up library set (a git checkout), recorded by the commit at its pin.
+        self.libdir = root / 'libs'
+        (self.libdir / 'zlib').mkdir(parents=True)
+        (self.libdir / 'zlib/libz.a').write_text('zlib')
+        self.git('init', '-q', cwd=self.libdir)
+        self.git('add', '.', cwd=self.libdir)
+        self.git('commit', '-q', '-m', 'set', cwd=self.libdir)
+        self.library_set = 'git ' + self.git('rev-parse', 'HEAD', cwd=self.libdir)
+        (script.parent / 'library_set.txt').write_text(
+            'identity %s\nfrom a test\nlibrary zlib zlib ZLIB_VERSION 1.3.1\n' % self.library_set)
+        versions = self.repo / 'build_files/build_environment/cmake/versions.cmake'
+        versions.parent.mkdir(parents=True)
+        versions.write_text('set(ZLIB_VERSION 1.3.1)\n')
         self.git('init', '-q', '-b', 'ipad/main')
         self.git('add', '.')
         self.git('commit', '-q', '-m', 'one')
@@ -709,7 +722,7 @@ class UploadScriptTest(unittest.TestCase):
         app.mkdir(parents=True)
         self.info = {'CFBundleIdentifier': 'app.example', 'CFBundleShortVersionString': '0.1.0',
                      'CFBundleVersion': '3', 'CFBundleDisplayName': 'Example',
-                     'SatsumaSourceCommit': self.commit}
+                     'SatsumaSourceCommit': self.commit, 'SatsumaLibrarySet': self.library_set}
         self.app = app
         ios_program(app / 'Blender', PLAIN_PROGRAM)
         self.write_info()
@@ -717,7 +730,7 @@ class UploadScriptTest(unittest.TestCase):
         (self.build / 'export/Example.ipa').write_bytes(b'')
         self.settings = root / 'testflight.env'
         self.settings.write_text(f'BUNDLE_ID=app.example\nMARKETING_VERSION=0.1.0\nBUILD_NUMBER=3\n'
-                                 f'BUILD_DIR={self.build}\n')
+                                 f'BUILD_DIR={self.build}\nLIBDIR={self.libdir}\n')
         self.bin = root / 'bin'
         self.bin.mkdir()
         self.called = root / 'xcodebuild-called'
@@ -750,6 +763,21 @@ class UploadScriptTest(unittest.TestCase):
                      'encryption check  no encryption library', '1. general encryption library: none',
                      '3. unreviewed: none', 'Nothing sent', '--upload-build 3'):
             self.assertIn(text, result.stdout)
+
+    def test_refuses_what_the_library_check_refuses(self):
+        """ROUND7 U1 B1, L3: an archive built with another set than its source records, or a set at
+        hand that is not the recorded one, is not sent."""
+        self.info['SatsumaLibrarySet'] = 'git ' + '0' * 40
+        self.write_info()
+        result = self.run_script('--upload-build', '3')
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('the archive was built with library set', result.stdout + result.stderr)
+        self.info['SatsumaLibrarySet'] = self.library_set
+        self.write_info()
+        (self.libdir / 'zlib/libz.a').write_text('changed by hand')
+        result = self.run_script('--upload-build', '3')
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('the library check refuses', result.stdout + result.stderr)
 
     def test_key_rule_for_every_verdict_and_claim(self):
         """ROUND5 8M.2, E7: the archive's key must be the one the rule writes: false only with no
