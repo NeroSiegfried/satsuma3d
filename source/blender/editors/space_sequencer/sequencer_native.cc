@@ -333,16 +333,15 @@ std::string render_picture(bContext *C, Scene *sequencer_scene, Strip *strip,
     return "";
   }
   if (ibuf->float_buffer.data) {
-    seq::render_imbuf_from_sequencer_space(sequencer_scene, ibuf);
     IMB_byte_from_float(ibuf);
   }
-  ibuf->planes = 24;
+  ibuf->color_mode = ImColorMode::RGB;
   ibuf->ftype = IMB_FTYPE_JPG;
   ibuf->foptions.quality = 85;
   /* A new name for each version, so UIKit does not show an image it cached. */
   const std::string path = std::string(BKE_tempdir_session()) + "storyboard_" +
                            std::to_string(++picture_count) + ".jpg";
-  const bool saved = IMB_save_image(ibuf, path.c_str(), IB_byte_data);
+  const bool saved = IMB_save_image(ibuf, path.c_str(), ImBufFlags::ByteData);
   IMB_freeImBuf(ibuf);
   return saved ? path : "";
 }
@@ -646,7 +645,7 @@ std::pair<std::string, int> viewport_tool(bContext *C)
     return {"", -1};
   }
   bToolKey key = {SPACE_VIEW3D,
-                  WM_toolsystem_mode_from_spacetype(scene, view_layer, nullptr, SPACE_VIEW3D)};
+                  WM_toolsystem_mode_from_spacetype(*CTX_data_main(C), scene, view_layer, nullptr, SPACE_VIEW3D)};
   const bToolRef *tool = WM_toolsystem_ref_find(workspace, &key);
   return {tool ? tool->idname : "", key.mode};
 }
@@ -670,7 +669,7 @@ void sync_scene(bContext *C)
     /* Its drawing, even with nothing or its camera active: otherwise the window is left in Object
      * Mode, with Object Mode's tool. */
     if (ViewLayer *view_layer = after ? CTX_data_view_layer(C) : nullptr) {
-      BKE_view_layer_synced_ensure(after, view_layer);
+      BKE_view_layer_synced_ensure(*CTX_data_main(C), after, view_layer);
       for (Base &base : *BKE_view_layer_object_bases_get(view_layer)) {
         if (base.object->type == OB_GREASE_PENCIL && (base.flag & BASE_SELECTABLE)) {
           object::base_activate(C, &base);

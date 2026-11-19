@@ -596,7 +596,7 @@ static void bridge_text_object_style(bContext *C, const std::string &style, cons
   const struct {
     const char *name;
     const char *format_prop;
-    short flag;
+    eCharInfoFlag flag;
   } styles[] = {{"BOLD", "use_bold", CU_CHINFO_BOLD},
                 {"ITALIC", "use_italic", CU_CHINFO_ITALIC},
                 {"UNDERLINE", "use_underline", CU_CHINFO_UNDERLINE},
@@ -1109,7 +1109,7 @@ static bToolRef *bridge_active_tool(bContext *C)
   if (ScrArea *area = CTX_wm_area(C)) {
     if (WorkSpace *workspace = CTX_wm_workspace(C)) {
       WM_toolsystem_refresh_screen_area(
-          workspace, CTX_data_scene(C), CTX_data_view_layer(C), area);
+          *CTX_data_main(C), workspace, CTX_data_scene(C), CTX_data_view_layer(C), area);
     }
   }
   return WM_toolsystem_ref_from_context(C);
@@ -1551,7 +1551,7 @@ std::optional<std::string> bridge_brush_preview_write(const bContext *C,
                                                    asset_system::AssetRepresentation &asset,
                                                    const std::string &key)
 {
-  asset.ensure_previewable();
+  asset.ensure_previewable(*C);
   PreviewImage *preview = asset.get_preview();
   if (preview == nullptr || BKE_previewimg_is_invalid(preview, ICON_SIZE_PREVIEW)) {
     return "";
@@ -1589,8 +1589,8 @@ std::optional<std::string> bridge_brush_preview_write(const bContext *C,
   /* Previews are premultiplied, PNG is not. */
   IMB_unpremultiply_alpha(ibuf);
   ibuf->ftype = IMB_FTYPE_PNG;
-  ibuf->planes = 32;
-  const bool saved = IMB_save_image(ibuf, filepath, IB_byte_data);
+  ibuf->color_mode = ImColorMode::RGBA;
+  const bool saved = IMB_save_image(ibuf, filepath, ImBufFlags::ByteData);
   IMB_freeImBuf(ibuf);
   return saved ? filepath : "";
 }
@@ -3551,7 +3551,14 @@ void bridge_timeline_view_build(bContext *C,
                                            0);
     });
   };
-  frame("frame", *scene, PSFRA, PEFRA);
+  {
+    /* 5.2 removed the PSFRA/PEFRA macros. */
+    const bool preview_range = (scene->r.flag & SCER_PRV_RANGE) != 0;
+    frame("frame",
+          *scene,
+          preview_range ? scene->r.psfra : scene->r.sfra,
+          preview_range ? scene->r.pefra : scene->r.efra);
+  }
   builder.add(top, "preview", [&](ViewBuffer &buffer, NodeFields & /*fields*/) {
     return bridge_data(buffer, (scene->r.flag & SCER_PRV_RANGE) != 0);
   });
@@ -6415,6 +6422,9 @@ static NativeTouchKind bridge_touch_region_kind(const eSpace_Type space, const e
     case RGN_TYPE_WINDOW:
       return bridge_touch_main_kind(space);
     case RGN_TYPE_PREVIEW:
+    /* The time scrubbing strip (its own region since 5.2, part of the main region before):
+     * a drag along it moves the frame, as on the timeline's canvas. */
+    case RGN_TYPE_SCRUBBING:
       return NativeTouchKind::Canvas;
     case RGN_TYPE_HEADER:
     case RGN_TYPE_CHANNELS:

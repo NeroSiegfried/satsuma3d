@@ -210,7 +210,8 @@ bool ED_view3d_native_frame(const Depsgraph *depsgraph,
   /* By #ED_view3d_radius_to_dist's own definition, at distance d the view's shorter side shows
    * d / k each way from the axis, at the centre's depth in perspective (z / k at depth z) and at
    * every depth in orthographic. So a pixel is 2 / (k * shorter side) per unit of depth. */
-  const float k = ED_view3d_radius_to_dist(v3d, region, depsgraph, persp, true, 1.0f);
+  const float k = ED_view3d_radius_to_dist(
+      v3d, region, depsgraph, eRegionView3D_Persp(persp), true, 1.0f);
   const float pixel = 2.0f / (k * short_px);
   /* The clear part's half sizes, and where its middle stands off the axis, per unit of depth. */
   const float half[2] = {shown_x * pixel / 2.0f, shown_y * pixel / 2.0f};
@@ -223,7 +224,7 @@ bool ED_view3d_native_frame(const Depsgraph *depsgraph,
   float centre[3], extent[3];
   mid_v3_v3v3(centre, min, max);
   sub_v3_v3v3(extent, max, min);
-  const float size = max_fff(extent[0], extent[1], extent[2]);
+  const float size = std::max({extent[0], extent[1], extent[2]});
   const float blender = r_dist ? *r_dist : 0.0f;
   float dist = r_dist ? *r_dist : rv3d->dist;
   float fit = 0.0f, own = dist;

@@ -263,15 +263,17 @@ ccl_device_inline void triangle_dPdudv(KernelGlobals kg,
 /* Ray differentials on triangle */
 
 ccl_device_inline void triangle_dPdudv(KernelGlobals kg,
+                                       const int object,
                                        const int prim,
                                        ccl_private packed_float3 *dPdu,
                                        ccl_private packed_float3 *dPdv)
 {
   /* fetch triangle vertex coordinates */
+  const int position_offset = kernel_data_fetch(objects, object).position_offset;
   const uint3 tri_vindex = kernel_data_fetch(tri_vindex, prim);
-  const float3 p0 = kernel_data_fetch(tri_verts, tri_vindex.x);
-  const float3 p1 = kernel_data_fetch(tri_verts, tri_vindex.y);
-  const float3 p2 = kernel_data_fetch(tri_verts, tri_vindex.z);
+  const float3 p0 = kernel_data_fetch(tri_verts, position_offset + tri_vindex.x);
+  const float3 p1 = kernel_data_fetch(tri_verts, position_offset + tri_vindex.y);
+  const float3 p2 = kernel_data_fetch(tri_verts, position_offset + tri_vindex.z);
 
   /* compute derivatives of P w.r.t. uv */
   *dPdu = (p1 - p0);

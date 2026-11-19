@@ -42,6 +42,8 @@ TouchTakes button_type_touch_takes(const ButtonType type, const bool draggable)
     case ButtonType::Num:
     case ButtonType::NumSlider:
     case ButtonType::Text:
+    /* A multi-line text field (5.2): like a one-line field, a sideways drag selects. */
+    case ButtonType::TextBox:
     case ButtonType::SearchMenu:
       return TouchTakes::X;
     /* Controls that take a drag in both directions: a scrollbar, the colour pickers, curves and
@@ -142,7 +144,7 @@ void region_touch_buttons(const ARegion *region, Vector<TouchButton> &r_buttons)
     }
   }
   for (const Block &block : region->runtime->uiblocks) {
-    for (const std::unique_ptr<Button> &but : block.buttons) {
+    for (const std::unique_ptr<Button> &but : block.buttons_ptrs) {
       if ((but->flag & UI_HIDDEN) || !button_is_interactive(but.get(), true)) {
         continue;
       }

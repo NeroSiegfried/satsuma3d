@@ -357,9 +357,10 @@ bool template_id_property_get(const Button &button,
   if (button.block_create_func == id_search_menu) {
     r_event = UI_ID_BROWSE;
   }
-  else if (button.funcN == template_id_cb) {
-    r_event = POINTER_AS_INT(button.func_arg2);
-  }
+  /* ROUND7 trial: 5.2 replaced `template_id_cb` (whose second argument was the event) with
+   * lambdas set by `button_func_set`, so the New, Open, Unlink and other buttons of a template
+   * can no longer be told apart here. Only the browse menu is recognized until the template
+   * marks its buttons another way (ROUND7 U1). */
   else {
     return false;
   }

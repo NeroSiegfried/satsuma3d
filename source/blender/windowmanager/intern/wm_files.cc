@@ -5224,7 +5224,7 @@ void wm_save_file_overwrite_dialog(bContext *C, wmOperator *op)
     auto callback = std::shared_ptr<wmGenericCallback>(MEM_new<wmGenericCallback>(__func__),
                                                        WM_generic_callback_free);
     callback->user_data = IDP_CopyProperty(op->properties);
-    callback->free_user_data = wm_free_operator_properties_callback;
+    callback->free_user_data = wm_generic_callback_free_user_data_idproperties;
     wmNativeAlert alert;
     alert.title = bmain->is_asset_edit_file ? RPT_("Save as a new file?") :
                                             RPT_("Overwrite file?");
