@@ -36,7 +36,7 @@ def main():
     parser.add_argument("--flatbuffers-python", required=True,
                         help="A directory holding the `flatbuffers` Python package")
     parser.add_argument("--scenario", default="actions", choices=("actions", "tabs", "menus", "mirror", "reveal", "knife", "precision", "material",
-                                 "extensions", "keys", "insets", "touch", "numinput", "render", "fingers", "undo", "tolerance", "waiting"),
+                                 "extensions", "keys", "insets", "touch", "numinput", "render", "fingers", "undo", "tolerance", "waiting", "touchstart"),
                         help="`actions`: the palette, long press and radial. `tabs`: every Properties tab in every mode")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
@@ -55,7 +55,7 @@ def main():
             env["BLENDER_SYSTEM_EXTENSIONS"] = root
             env["BLENDER_USER_RESOURCES"] = os.path.join(directory, "user")
             extra = ["--offline-mode"]
-        if args.scenario in ("fingers", "undo", "tolerance", "waiting"):
+        if args.scenario in ("fingers", "undo", "tolerance", "waiting", "touchstart"):
             # Events made by the scenario, as a finger's would arrive (ROUND6 TOUCH).
             extra = ["--enable-event-simulate"]
         started = time.monotonic()
@@ -64,7 +64,11 @@ def main():
                             os.path.join(HERE, "mac_bridge_harness.py"),
                             "--", directory, report, args.scenario,
                             os.path.join(HERE, "..", "..", "..", "..", "..", "release", "ios", "branding_allowed.txt"),
-                            os.path.join(HERE, "..", "..", "..", "..", "..", "release", "ios", "key_stand_ins.txt")],
+                            os.path.join(HERE, "..", "..", "..", "..", "..", "release", "ios", "key_stand_ins.txt"),
+                            # After Blender's own arguments, for AppKit: no "reopen windows?" alert after
+                            # an earlier run crashed. That alert is modal and stalled every run at
+                            # startup, before the first step (seen 2026-11-19 from about 16:15).
+                            "-ApplePersistenceIgnoreState", "YES"],
                            check=True, timeout=TIMEOUT, env=env)
         except subprocess.TimeoutExpired:
             # ROUND7 U1: stopped by the clock, which is not a failure of what the scenario checks.

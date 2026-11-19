@@ -1309,4 +1309,171 @@ check('WM_event_wait_for_input_operator(win)' in bridge_text and 'bridge_waiting
 check('ui_handler_wait_for_input &&\n            (ISMOUSE_GESTURE(event->type) || event->type == NDOF_MOTION)' in system_text,
       "R6 TOUCH-5: two fingers navigate while a command waits for a click")
 
+# ROUND6 TOUCH-6 (C5, A9, E6 ii, H10): the wait for the finger is the event system's. No operator
+# keeps its own copy of the wait (only Add Object's depth step, a hover phase inside a drag-started
+# operation, asks whether the input is a touch); the gate is "a touch started this", never the
+# interface or the editor; the modal handler turns a waiting operation's press into "start here" and
+# the lift into the confirmation; operations that can measure from the landing do so on "start here".
+waits = []
+for path in sorted((ROOT / 'source/blender/editors').rglob('*.cc')):
+    text = path.read_text(encoding='utf-8', errors='replace')
+    if 'WM_native_awaits_press' in text or 'WM_native_event_is_left_press' in text or 'awaits_press' in text:
+        waits.append(path.name)
+check(waits == ['view3d_placement.cc'], "R6 TOUCH-6: no operator keeps its own wait for the finger (%s)" % waits)
+gate = (SWIFT.parents[1] / 'intern/wm_native_interface.cc').read_text(encoding='utf-8')
+gate = gate[gate.index('bool WM_native_awaits_press('):]
+gate = gate[:gate.index('\n}\n')]
+check('WM_event_touch_input()' in gate and 'replaces_redo_panel' not in gate and 'SPACE_' not in gate,
+      "R6 TOUCH-6: the wait is gated on a touch having started it, not on the interface or editor")
+check('wm_operator_touch_arm(C, op, event);' in system_text and 'WM_EVENT_TOUCH_START' in system_text and
+      'WM_EVENT_TOUCH_CONFIRM' in system_text and 'wm_touch_wait_no_keymap[]' in system_text and
+      'ended on touch-down' in system_text,
+      "R6 TOUCH-6: the modal handler waits for the finger for every operation of the class")
+for name in ('editors/transform/transform.cc', 'editors/mesh/editmesh_bevel.cc', 'editors/mesh/editmesh_inset.cc'):
+    check('WM_event_is_touch_start(event)' in (ROOT / 'source/blender' / name).read_text(encoding='utf-8'),
+          "R6 TOUCH-6: %s measures from where the finger landed" % name.rsplit('/', 1)[1])
+
+# ROUND6 TOUCH-7 (C4, E6 i, A10): a command that needs a place asks for one. Every operator whose
+# `invoke` reads the pointer (`event->mval`, `event->xy`) and acts at once without going modal, and
+# that a menu draws, either depends on the cursor (it then waits for one tap from a menu, Search or
+# the bar) or is in this reviewed table with why its reading is harmless. A new one fails here.
+POINTER_READERS_REVIEWED = {
+    # The pointer is read only for a mode the menus never give.
+    'ACTION_OT_select_leftright': "only for mode Check; menus give Before or After Current Frame",
+    'GRAPH_OT_select_leftright': "only for mode Check; menus give Before or After Current Frame",
+    'NLA_OT_select_leftright': "only for mode Check; menus give Before or After Current Frame",
+    'NLA_OT_select_box': "only with tweak, which no menu sets",
+    'SEQUENCER_OT_delete': "only to leave out the markers' row along the bottom",
+    # Toward the pointer, else the middle: from a menu the pointer is the view's middle (A10).
+    'CLIP_OT_view_zoom_in': "zooms toward the pointer, the view's middle from a menu",
+    'CLIP_OT_view_zoom_out': "zooms toward the pointer, the view's middle from a menu",
+    'IMAGE_OT_view_zoom_in': "zooms toward the pointer, the view's middle from a menu",
+    'IMAGE_OT_view_zoom_out': "zooms toward the pointer, the view's middle from a menu",
+    'VIEW2D_OT_zoom_in': "zooms toward the pointer, the view's middle from a menu",
+    'VIEW2D_OT_zoom_out': "zooms toward the pointer, the view's middle from a menu",
+    'RENDER_OT_view_show': "places the render window only",
+    'OBJECT_OT_collection_instance_add': "places the instance under the pointer, the view's middle from a menu",
+    # Editors whose menus are Blender's own (the Desktop Interface): there the pointer is at the
+    # menu, in that editor, as on the desktop.
+    'NODE_OT_clipboard_paste': "Blender's own Node Editor menu: pastes by the pointer, as on the desktop",
+    'NODE_OT_join': "Blender's own Node Editor menu: the frame by the pointer, as on the desktop",
+    'NODE_OT_select': "Blender's own Node Editor menu, as on the desktop",
+    'SEQUENCER_OT_gap_insert': "Blender's own Sequencer menu: the side from the pointer, as on the desktop",
+    'SEQUENCER_OT_gap_remove': "Blender's own Sequencer menu: the side from the pointer, as on the desktop",
+    'SEQUENCER_OT_paste': "Blender's own Sequencer menu, as on the desktop",
+    'SEQUENCER_OT_retiming_key_delete': "Blender's own Sequencer menu, as on the desktop",
+    'SEQUENCER_OT_split': "Blender's own Sequencer menu: the side from the pointer, as on the desktop",
+}
+invoke_re = re.compile(r'^(?:static\s+)?(?:wmOperatorStatus|int)\s+(\w+)\s*\(\s*bContext\s*\*\s*\w*\s*,\s*'
+                       r'wmOperator\s*\*\s*\w*\s*,\s*const\s+wmEvent\s*\*\s*(\w+)\s*\)\s*\n?\{', re.M)
+invoke_bodies, op_defs = {}, []
+for path in sorted((ROOT / 'source/blender/editors').rglob('*.cc')):
+    text = path.read_text(encoding='utf-8', errors='replace')
+    for match in invoke_re.finditer(text):
+        end = c_balanced(text, match.end() - 1)
+        invoke_bodies[match.group(1)] = (text[match.end():end], match.group(2))
+    for match in re.finditer(r'ot->idname\s*=\s*"(\w+)";', text):
+        start, end = text.rfind('\n{', 0, match.start()), text.find('\n}', match.end())
+        op_defs.append((match.group(1), text[start:end]))
+menu_ops = set()
+for path in (ROOT / 'scripts/startup/bl_ui').glob('*.py'):
+    menu_ops |= set(re.findall(r'\.operator(?:_menu_enum|_enum)?\(\s*"([a-z_0-9]+\.[a-z_0-9]+)"',
+                               path.read_text(encoding='utf-8')))
+pointer_unflagged, readers = [], 0
+for idname, definition in op_defs:
+    invoke = re.search(r'ot->invoke\s*=\s*(\w+);', definition)
+    if not invoke or invoke.group(1) not in invoke_bodies:
+        continue
+    body, event = invoke_bodies[invoke.group(1)]
+    if not re.search(r'\b%s->(mval|xy)\b' % event, body) or 'WM_event_add_modal_handler' in body or \
+            'OPERATOR_RUNNING_MODAL' in body or re.search(r'\bWM_gesture_\w+_invoke\(', body):
+        continue
+    module, name = idname.split('_OT_')
+    if '%s.%s' % (module.lower(), name) not in menu_ops:
+        continue
+    readers += 1
+    if 'DEPENDS_ON_CURSOR' in definition or 'depends_on_cursor' in definition:
+        continue
+    if idname not in POINTER_READERS_REVIEWED:
+        pointer_unflagged.append(idname)
+check(readers >= 20 and not pointer_unflagged,
+      "R6 TOUCH-7: every menu command that reads the pointer at invoke asks for a tap or is reviewed "
+      "(%d; not: %s)" % (readers, pointer_unflagged))
+actions_text = (ROOT / 'scripts/startup/bl_ui/native_actions.py').read_text(encoding='utf-8')
+check("'DEPENDS_ON_CURSOR' in action.operator().bl_options" in actions_text and
+      'reason[0] == \'\\x01\'' in bridge_text and 'WM_OT_native_action_at_tap' in bridge_text and
+      'did nothing here' in actions_text,
+      "R6 TOUCH-7: the bar's commands that need a place ask for a tap, and a silent cancel is said")
+cursor_body = bridge_text[bridge_text.index('void bridge_menu_cursor_set(bContext *C'):]
+cursor_body = cursor_body[:cursor_body.index('\n}\n')]
+check('bridge_pointer_to_view_middle(win);' in cursor_body and
+      'nothing there to act on' in system_text,
+      "R6 TOUCH-7: a command with no position has the view's middle, never a stale pointer")
+
+# ROUND6 TOUCH-8 (E3, E12, H5, A5, A11; decision R6-8): Shift, Ctrl and Alt for a finger are real
+# keys GHOST holds, latches or locks, in both interfaces; GHOST owns what is held and lets go on
+# leaving the foreground and when the window goes; a latch lasts one action; the held Snap and
+# Precision go through the same keys and are let go when their button goes.
+release_keys = objc_method(ghost_r6, '- (void)releaseKeys')
+check('GHOST_ios_window_sticky_release_all(window)' in release_keys and
+      'GHOST_ios_sticky_action_ended(window);' in ghost_r6 and
+      'GHOST_ios_window_sticky_modifier(window, index, down ? GHOST_kStickyFingerDown : GHOST_kStickyHeldUp)' in ghost_r6,
+      "R6 TOUCH-8: GHOST owns the held keys: let go on resign and detach, a latch after one action")
+rails_r6 = (SWIFT / 'Rails.swift').read_text(encoding='utf-8')
+window_t8 = (SWIFT / 'DocumentWindow.swift').read_text(encoding='utf-8')
+sticky = rails_r6[rails_r6.index('struct StickyModifierKeys: View {'):]
+modifier_button = rails_r6[rails_r6.index('private func modifierButton(_ key: String'):]
+modifier_button = modifier_button[:modifier_button.index('\n  }\n')]
+check('.onDisappear' in sticky and 'wm_apple_ios_window_sticky_modifier(model.window, Int32(index), 3)' in sticky and
+      '.onDisappear' in modifier_button and
+      'StickyModifierKeys(model: model)' in window_t8 and 'model.desktop || controlsShown' in window_t8,
+      "R6 TOUCH-8: the keys are drawn in both interfaces and let go when their buttons go")
+
+# ROUND6 TOUCH-9 (A8, E14): what a brush will touch is drawn without hover. Every gate on hover for
+# what Blender draws at the pointer goes through one rule, which also shows it while a button is
+# down; the brush's ring shows at the last contact for a moment after its size changed.
+hover_gates = []
+for path in sorted((ROOT / 'source/blender').rglob('*.cc')):
+    text = path.read_text(encoding='utf-8', errors='replace')
+    if 'pointer_hovering()' in text:
+        hover_gates.append(path.name)
+draw_text = (ROOT / 'source/blender/windowmanager/intern/wm_draw.cc').read_text(encoding='utf-8')
+shown_body = draw_text[draw_text.index('bool wm_pointer_cursor_shown('):]
+shown_body = shown_body[:shown_body.index('\n}\n')]
+check(hover_gates == ['wm_draw.cc'] and 'state->val == KM_PRESS' in shown_body and
+      'wm_pointer_cursor_shown(nullptr, win)' in (ROOT / 'source/blender/windowmanager/intern/wm_gesture.cc').read_text() and
+      'bridge_cursor_flash(C);' in bridge_text,
+      "R6 TOUCH-9: cursors show while a button is down and after a size change, through one rule (%s)" % hover_gates)
+
+# ROUND6 TOUCH-10 (X2): the first launch says how. One guide, under Settings and once at the first
+# launch (never in a check launch), with each gesture the window answers.
+settings_t10 = (SWIFT / 'SettingsSheet.swift').read_text(encoding='utf-8')
+guide = settings_t10[settings_t10.index('struct GestureGuide: View {'):]
+guide = guide[:guide.index('struct GestureGuideSheet')]
+check(all(word in guide for word in ('"One finger"', '"Two fingers"', '"Three fingers"', '"Four fingers"', '"Hold"',
+                                     '"Double tap"', '"Apple Pencil"', 'Tap to undo', 'Tap to redo', '"Search"',
+                                     'Switch to Desktop Interface', 'Return to iPad Interface', '"Shift, Ctrl and Alt"')) and
+      'PLATYPUS_SCRATCH_DOCUMENT' in guide and 'GestureGuide()' in settings_t10 and
+      'GestureGuideSheet()' in window_t8 and 'GestureGuide.due' in window_t8,
+      "R6 TOUCH-10: How to Use names every gesture, in Settings and once at the first launch")
+
+# ROUND6 TOUCH-11 (A14, A15, E11): small input faults. Cmd+. is Escape; a held key's repeat asks
+# the gate; the native editors name keys with the viewport's own rule (by layout), with no table of
+# their own; the bottom edge waits for a second swipe while a mode strokes; a text object's
+# keyboard shows with the shell's controls hidden too.
+node_t11 = (SWIFT / 'NodeEditor.swift').read_text(encoding='utf-8')
+blender_key = node_t11[node_t11.index('static func blenderKey(_ key: UIKey)'):]
+blender_key = blender_key[:blender_key.index('\n  }\n')]
+repeat_body = objc_method(ghost_r6, '- (void)repeatKey:(CADisplayLink *)link')
+check('key == GHOST_kKeyPeriod && (ui_key.modifierFlags & UIKeyModifierCommand)' in ghost_r6 and
+      '[self blenderTakesKeyboard]' in repeat_body and
+      'wm_apple_ios_key_name(' in blender_key and 'case ' not in blender_key,
+      "R6 TOUCH-11: Cmd+. is Escape, a repeat asks the gate, one rule names keys for the viewport and the editors")
+edges = window_t8[window_t8.index('private static let strokeModes: Set<String> = ['):]
+edges = set(re.findall(r'"(\w+)"', edges[:edges.index(']')]))
+check(edges and edges <= mode_strings and 'setNeedsUpdateOfScreenEdgesDeferringSystemGestures()' in window_t8 and
+      'if !controlsShown && model.viewportReady {\n          TextObjectKeyboard(model: model)' in window_t8,
+      "R6 TOUCH-11: the bottom edge defers while a mode strokes (%s); the text keyboard shows with controls hidden"
+      % sorted(edges - mode_strings))
+
 print('PASS: native shell sources ' + json.dumps(checks))

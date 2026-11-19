@@ -376,6 +376,137 @@ wmOperator *bridge_waiting_operator(wmWindow *win)
   return nullptr;
 }
 
+static bToolRef *bridge_active_tool(bContext *C);
+
+/** Shift (0), Ctrl (1), Alt (2) for a modifier key event type, or -1. */
+static int bridge_modifier_index(const int type)
+{
+  switch (type) {
+    case EVT_LEFTSHIFTKEY:
+    case EVT_RIGHTSHIFTKEY:
+      return 0;
+    case EVT_LEFTCTRLKEY:
+    case EVT_RIGHTCTRLKEY:
+      return 1;
+    case EVT_LEFTALTKEY:
+    case EVT_RIGHTALTKEY:
+      return 2;
+    default:
+      return -1;
+  }
+}
+
+/** A modal item's name without its "on" half: "Snap Midpoints On" is "Snap Midpoints". */
+static std::string bridge_modifier_item_name(const char *name)
+{
+  std::string text = name ? name : "";
+  for (const char *suffix : {" On", " Enable", " Enabled"}) {
+    if (StringRef(text).endswith(suffix)) {
+      text.resize(text.size() - strlen(suffix));
+    }
+  }
+  return text;
+}
+
+/** What the key-map item does, named for a button: the set choice ("Subtract", "Invert"), the set
+ * toggle's name, or the operator's name. */
+static std::string bridge_modifier_kmi_name(wmKeyMapItem &kmi)
+{
+  wmOperatorType *ot = WM_operatortype_find(kmi.idname, true);
+  if (ot == nullptr) {
+    return "";
+  }
+  if (kmi.ptr) {
+    PropertyRNA *iter = nullptr;
+    RNA_STRUCT_BEGIN (kmi.ptr, prop) {
+      if (!RNA_property_is_set(kmi.ptr, prop)) {
+        continue;
+      }
+      if (RNA_property_type(prop) == PROP_ENUM && !(RNA_property_flag(prop) & PROP_ENUM_FLAG)) {
+        const char *name = nullptr;
+        if (RNA_property_enum_name(nullptr, kmi.ptr, prop, RNA_property_enum_get(kmi.ptr, prop), &name) &&
+            name)
+        {
+          return name;
+        }
+      }
+      if (iter == nullptr && RNA_property_type(prop) == PROP_BOOLEAN &&
+          RNA_property_boolean_get(kmi.ptr, prop))
+      {
+        iter = prop;
+      }
+    }
+    RNA_STRUCT_END;
+    if (iter) {
+      return RNA_property_ui_name(iter);
+    }
+  }
+  return WM_operatortype_name(ot, nullptr);
+}
+
+/**
+ * What Shift, Ctrl and Alt do now, for the shell's buttons that hold them (ROUND6 TOUCH-8, decision
+ * R6-8): named by the running operation's modal key map where it names them ("Snap Midpoints",
+ * "Precision"), else by the active tool's key map ("Subtract", "Mask"); empty where neither does,
+ * and the button keeps the key's name. As `shift=…\nctrl=…\nalt=…`.
+ */
+static std::string bridge_modifier_names(bContext *C)
+{
+  std::string names[3];
+  wmWindowManager *wm = CTX_wm_manager(C);
+  wmWindow *win = CTX_wm_window(C);
+  if (wm && win) {
+    for (wmEventHandler &handler_base : win->runtime->modalhandlers) {
+      if (handler_base.type != WM_HANDLER_TYPE_OP) {
+        continue;
+      }
+      wmOperator *op = reinterpret_cast<wmEventHandler_Op &>(handler_base).op;
+      wmOperator *running = op ? (op->opm ? op->opm : op) : nullptr;
+      wmKeyMap *keymap = (running && running->type->modalkeymap) ?
+                             WM_keymap_active(wm, running->type->modalkeymap) :
+                             nullptr;
+      const EnumPropertyItem *items = keymap ? static_cast<const EnumPropertyItem *>(
+                                                   keymap->modal_items) :
+                                               nullptr;
+      if (items) {
+        for (wmKeyMapItem &kmi : keymap->items) {
+          const int index = bridge_modifier_index(kmi.type);
+          if (index < 0 || !names[index].empty() || (kmi.flag & KMI_INACTIVE) ||
+              !ELEM(kmi.val, KM_PRESS, KM_ANY))
+          {
+            continue;
+          }
+          const char *name = nullptr;
+          if (RNA_enum_name(items, kmi.propvalue, &name)) {
+            names[index] = bridge_modifier_item_name(name);
+          }
+        }
+      }
+      break;
+    }
+  }
+  if (const bToolRef *tool = bridge_active_tool(C);
+      wm && tool && tool->runtime && tool->runtime->keymap[0])
+  {
+    if (wmKeyMap *keymap = WM_keymap_find_all(wm, tool->runtime->keymap, SPACE_VIEW3D, RGN_TYPE_WINDOW)) {
+      for (wmKeyMapItem &kmi : keymap->items) {
+        if ((kmi.flag & KMI_INACTIVE) || kmi.type != LEFTMOUSE) {
+          continue;
+        }
+        const bool held[3] = {kmi.shift == KM_MOD_HELD, kmi.ctrl == KM_MOD_HELD, kmi.alt == KM_MOD_HELD};
+        if (held[0] + held[1] + held[2] != 1 || kmi.oskey == KM_MOD_HELD) {
+          continue;
+        }
+        const int index = held[0] ? 0 : (held[1] ? 1 : 2);
+        if (names[index].empty()) {
+          names[index] = bridge_modifier_kmi_name(kmi);
+        }
+      }
+    }
+  }
+  return "shift=" + names[0] + "\nctrl=" + names[1] + "\nalt=" + names[2];
+}
+
 /**
  * What to do for a command that waits in the view before it starts (ROUND6 TOUCH-5, finding A3):
  * one state for a command that waits for a click to place it ("Input pending", Rip Vertices, Vertex
@@ -624,6 +755,9 @@ std::string WM_native_ui_undo_refusal(bContext *C)
   }
   return "";
 }
+
+/* The brush ring after a size change (ROUND6 TOUCH-9), see #WM_native_ui_stylus_hover_active. */
+static void bridge_cursor_flash(bContext *C);
 
 namespace {
 
@@ -1408,7 +1542,24 @@ void bridge_setting_execute(bContext *C, const BridgeSettingCommand &command)
     /* Why it did not run, when it did not: a tap is answered. */
     char *reason = nullptr;
     if (BPY_run_string_as_string(C, imports, expression.c_str(), nullptr, &reason) && reason) {
-      WM_native_ui_notice(RPT_WARNING, reason);
+      if (reason[0] == '\x01') {
+        /* It needs a place (ROUND6 TOUCH-7): one tap supplies it, as for a menu's command that
+         * depends on the pointer ("Tap where to run Grow"), never wherever the pointer was. */
+        wmOperatorType *ot = WM_operatortype_find("WM_OT_native_action_at_tap", false);
+        if (ot) {
+          const BridgeContextStore context_store = bridge_context_push_view3d(C);
+          PointerRNA props = WM_operator_properties_create_ptr(ot);
+          RNA_string_set(&props, "action", command.value.c_str());
+          RNA_string_set(&props, "tool", tool ? tool->idname : "");
+          WM_operator_name_call_ptr_with_depends_on_cursor(
+              C, ot, blender::wm::OpCallContext::InvokeRegionWin, &props, nullptr, reason + 1);
+          WM_operator_properties_free(&props);
+          bridge_context_pop(C, context_store);
+        }
+      }
+      else if (reason[0]) {
+        WM_native_ui_notice(RPT_WARNING, reason);
+      }
     }
     if (reason) {
       MEM_delete(reason);
@@ -3382,6 +3533,9 @@ void bridge_toolbar_view_build(bContext *C,
   }
   /* Moving, turning or scaling: the held buttons are Snap and Precision then. */
   data("transforming", bridge_constraint_operator(CTX_wm_window(C)) != nullptr);
+  /* What the shell's Shift, Ctrl and Alt do now (ROUND6 TOUCH-8). */
+  const std::string modifier_names = bridge_modifier_names(C);
+  data("modifier_names", std::string_view(modifier_names));
   bool drag_done = false;
   std::string drag_hint;
   if (bridge_waiting_hint(CTX_wm_window(C), &drag_done, drag_hint)) {
@@ -3557,6 +3711,10 @@ views::CommandResult bridge_toolbar_view_command(bContext *C,
       value = bridge_json_number(number->value());
     }
     const bool commit = ELEM(command.phase(), views::protocol::Phase::Once, views::protocol::Phase::End);
+    if (ELEM(target.substr(6), "size", "unprojected_size", "radius")) {
+      /* The ring shows where it will act, at the last contact, while the size changes. */
+      bridge_cursor_flash(C);
+    }
     return setting(commit ? "native_brush_commit" : "native_brush",
                    "\"" + bridge_json_escape(std::string(target.substr(6))) + "\", " + value);
   }
@@ -3820,18 +3978,46 @@ void bridge_timeline_keys_view_build(bContext *C,
  * with each, so the interface shows each once.
  * \{ */
 
-/** Blender's cursor where the pointer is, at the `x` and `y` of \a params in the window's pixels,
- * for menus that list and operators that follow the pointer from there, as Bevel. */
+/** Blender's pointer to the middle of the visible part of the largest 3D View in \a win (inside
+ * the shell's bars and sidebars), for a command run with no position (ROUND6 TOUCH-7). */
+void bridge_pointer_to_view_middle(wmWindow *win)
+{
+  bScreen *screen = win ? WM_window_get_active_screen(win) : nullptr;
+  ARegion *region = bridge_find_window_region(bridge_find_view3d_area(screen));
+  if (region == nullptr || win->runtime->eventstate == nullptr) {
+    return;
+  }
+  int leading = 0, trailing = 0, top = 0, bottom = 0;
+  WM_native_ui_view3d_frame_insets(win, region, &leading, &trailing, &top, &bottom);
+  const int width = std::max(1, region->winx - leading - trailing);
+  const int height = std::max(1, region->winy - top - bottom);
+  win->runtime->eventstate->xy[0] = region->winrct.xmin + leading + width / 2;
+  win->runtime->eventstate->xy[1] = region->winrct.ymin + bottom + height / 2;
+}
+
+/**
+ * Where Blender's pointer is for a command the shell runs (ROUND6 TOUCH-7, A10): every command
+ * carries a position or says it has none. With one (the `x` and `y` of \a params in the window's
+ * pixels: the long-press menu, the Pencil's palette), there, for menus that list and operators
+ * that follow the pointer from there. With none (a header menu, Search, the bar), the middle of
+ * the visible 3D View, never wherever the last touch left it (a sheet's touch parks it off the
+ * window). A command that needs a place asks for one tap instead (the "Input pending" wait).
+ */
 void bridge_menu_cursor_set(bContext *C, const views::Params &params)
 {
   wmWindow *win = CTX_wm_window(C);
+  if (win == nullptr || win->runtime->eventstate == nullptr) {
+    return;
+  }
   const std::optional<double> x = params.number("x"), y = params.number("y");
-  if (win && x && y && win->runtime->eventstate) {
+  if (x && y) {
     int position[2] = {int(*x), int(*y)};
     wm_cursor_position_from_ghost_client_coords(win, &position[0], &position[1]);
     win->runtime->eventstate->xy[0] = position[0];
     win->runtime->eventstate->xy[1] = position[1];
+    return;
   }
+  bridge_pointer_to_view_middle(win);
 }
 
 void bridge_menu_view_build(bContext *C,
@@ -4962,9 +5148,36 @@ extern "C" void WM_native_ui_stylus_hover_set(bool active, int x, int y)
   bridge_hover_requests.publish({active, x, y});
 }
 
+/* After the brush's size changed from the shell, its ring shows at the last contact for a moment
+ * (ROUND6 TOUCH-9): a finger has no hover to show it, and the Pencil none on every iPad. A timer's
+ * notifier redraws once the moment is over, and is removed then. */
+static std::chrono::steady_clock::time_point bridge_cursor_flash_until;
+static wmTimer *bridge_cursor_flash_timer = nullptr;
+
+static void bridge_cursor_flash(bContext *C)
+{
+  bridge_cursor_flash_until = std::chrono::steady_clock::now() + std::chrono::milliseconds(900);
+  wmWindowManager *wm = CTX_wm_manager(C);
+  if (bridge_cursor_flash_timer == nullptr && wm && CTX_wm_window(C)) {
+    bridge_cursor_flash_timer = WM_event_timer_add_notifier(wm, CTX_wm_window(C), NC_WINDOW, 1.0);
+  }
+}
+
 bool WM_native_ui_stylus_hover_active()
 {
-  return bridge_hover_request.active;
+  if (bridge_hover_request.active) {
+    return true;
+  }
+  if (bridge_cursor_flash_timer) {
+    if (std::chrono::steady_clock::now() < bridge_cursor_flash_until) {
+      return true;
+    }
+    if (wmWindowManager *wm = static_cast<wmWindowManager *>(G_MAIN->wm.first)) {
+      WM_event_timer_remove_notifier(wm, nullptr, bridge_cursor_flash_timer);
+    }
+    bridge_cursor_flash_timer = nullptr;
+  }
+  return false;
 }
 
 /* The barrel roll of a Pencil on the screen, set from the native interface's thread. */
@@ -5006,8 +5219,9 @@ bool WM_native_ui_stylus_roll(float *r_angle, float r_tilt[2])
  * \{ */
 
 /* Smooth: brush strokes smooth instead, as with Shift, while the Smooth button is held. */
-enum class BridgeSelectIntent { None = 0, Add = 1, Subtract = 2, Smooth = 3 };
-static_assert(int(BridgeSelectIntent::Smooth) == int(WM_NATIVE_UI_SELECT_INTENT_SMOOTH),
+enum class BridgeSelectIntent { None = 0, Add = 1, Subtract = 2, Smooth = 3, Toggle = 4 };
+static_assert(int(BridgeSelectIntent::Smooth) == int(WM_NATIVE_UI_SELECT_INTENT_SMOOTH) &&
+                  int(BridgeSelectIntent::Toggle) == int(WM_NATIVE_UI_SELECT_INTENT_TOGGLE),
               "Intents as WM_native_ui.h numbers them");
 
 static std::atomic<int> bridge_select_intent = int(BridgeSelectIntent::None);
@@ -5040,6 +5254,7 @@ void WM_native_ui_operator_input_adjust(bContext *C, wmOperator *op)
     return;
   }
   const bool add = intent == BridgeSelectIntent::Add;
+  const bool toggle = intent == BridgeSelectIntent::Toggle;
   PointerRNA *ptr = op->ptr;
 
   if (intent == BridgeSelectIntent::Smooth) {
@@ -5062,8 +5277,17 @@ void WM_native_ui_operator_input_adjust(bContext *C, wmOperator *op)
   {
     /* Box, lasso and circle selection, in every editor. */
     int value;
-    if (operator_enum_has(C, ptr, mode, "ADD") &&
-        RNA_property_enum_value(C, ptr, mode, add ? "ADD" : "SUB", &value))
+    if (toggle) {
+      /* Toggle: what is in the shape flips, as Difference does (Shift-click toggles a pick). */
+      if (operator_enum_has(C, ptr, mode, "ADD") && RNA_property_enum_value(C, ptr, mode, "XOR", &value)) {
+        RNA_property_enum_set(ptr, mode, value);
+      }
+      if (operator_enum_has(C, ptr, mode, "ADD")) {
+        return;
+      }
+    }
+    else if (operator_enum_has(C, ptr, mode, "ADD") &&
+             RNA_property_enum_value(C, ptr, mode, add ? "ADD" : "SUB", &value))
     {
       RNA_property_enum_set(ptr, mode, value);
       return;
@@ -5091,8 +5315,8 @@ void WM_native_ui_operator_input_adjust(bContext *C, wmOperator *op)
     return;
   }
   operator_bool_set(ptr, "extend", add);
-  operator_bool_set(ptr, "deselect", !add);
-  operator_bool_set(ptr, "toggle", false);
+  operator_bool_set(ptr, "deselect", !add && !toggle);
+  operator_bool_set(ptr, "toggle", toggle);
   operator_bool_set(ptr, "deselect_all", false);
 }
 

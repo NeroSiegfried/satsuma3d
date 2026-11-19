@@ -177,6 +177,10 @@ public final class DocumentController: UIHostingController<DocumentWindow> {
     if desktop != model.desktop { desktopChanged() }
     desktopScaleChanged()
     refreshMenuBar()
+    if edgesMode != model.mode {
+      edgesMode = model.mode
+      setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
+    }
   }
 
   /** Blender's own Window menu changes its interface's size too (Interface Size): kept as Settings
@@ -229,6 +233,17 @@ public final class DocumentController: UIHostingController<DocumentWindow> {
   }
 
   override public var prefersHomeIndicatorAutoHidden: Bool { true }
+  /** While a mode strokes with a brush, a stroke that begins at the bottom edge is the stroke's,
+   * not the system's Home swipe at once: the system asks for a second swipe (ROUND6 TOUCH-11, A15). */
+  override public var preferredScreenEdgesDeferringSystemGestures: UIRectEdge {
+    Self.strokeModes.contains(model.mode) ? .bottom : []
+  }
+  private static let strokeModes: Set<String> = [
+    "sculpt_mode", "weightpaint", "vertexpaint", "imagepaint", "particlemode", "curves_sculpt",
+    "grease_pencil_paint", "grease_pencil_sculpt", "grease_pencil_weight", "grease_pencil_vertex",
+  ]
+  /** The mode the edges were last deferred for. */
+  private var edgesMode = ""
   override public var prefersStatusBarHidden: Bool { model.interfaceHidden }
 
   override public func viewDidLoad() {
@@ -954,6 +969,8 @@ public struct DocumentWindow: View {
   @Environment(\.horizontalSizeClass) private var sizeClass
   @Environment(\.colorScheme) private var colorScheme
   @AppStorage(ShellStyle.key) private var interfaceStyle = ShellStyle.blender.rawValue
+  /** How to Use, shown once (ROUND6 TOUCH-10). */
+  @State private var guideShown = false
 
   /** The native controls are hidden in full screen, and over Blender's own interface. */
   private var controlsShown: Bool { !model.desktop && !model.interfaceHidden }
@@ -966,6 +983,30 @@ public struct DocumentWindow: View {
    * they are windows of their own. */
   public var body: some View {
     window
+      /* How to Use, once at the first launch (ROUND6 TOUCH-10); also under Settings. */
+      .sheet(isPresented: $guideShown, onDismiss: {
+        UserDefaults.standard.set(true, forKey: GestureGuide.seenKey)
+      }) {
+        GestureGuideSheet()
+      }
+      .onChange(of: model.viewportReady, initial: true) { _, ready in
+        if ready && GestureGuide.due { guideShown = true }
+      }
+      /* A text object's keyboard whether or not the shell's controls are shown (ROUND6 TOUCH-11,
+       * E11): with them, it lies over the viewport among them. */
+      .overlay(alignment: .bottom) {
+        if !controlsShown && model.viewportReady {
+          TextObjectKeyboard(model: model)
+        }
+      }
+      /* Shift, Ctrl and Alt as real keys for a finger, in both interfaces (ROUND6 TOUCH-8). */
+      .overlay(alignment: .bottomLeading) {
+        if model.viewportReady && (model.desktop || controlsShown) {
+          StickyModifierKeys(model: model)
+            .padding(.leading, 12)
+            .padding(.bottom, model.desktop ? 12 : 96)
+        }
+      }
 #if !os(visionOS)
       /* The palette a Pencil's squeeze shows, over everything; its commands follow the context. */
       .overlay { SqueezePaletteLayer() }
