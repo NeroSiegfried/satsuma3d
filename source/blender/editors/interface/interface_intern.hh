@@ -1879,14 +1879,61 @@ bool template_icon_view_property_get(const Button &button, PointerRNA &ptr, Prop
 extern bool ui_list_show_all_rows;
 
 /**
- * Read the RNA pointer an ID template (#Layout::template_id) browses, from any of the template's
- * buttons, for native interfaces that show the template as one control. \a r_event is the
- * button's role: #UI_ID_BROWSE for the browse button, otherwise its #template_id_cb event.
+ * What each button an ID template (#Layout::template_id, its tabs) makes is for, for native
+ * interfaces that show the template as one control (ROUND7 U1 A2). The template stores it in each
+ * button's own context as `template_id_part`, so it does not depend on the button's callback:
+ * 5.2 replaced the one callback whose event told the parts apart with a lambda per button.
+ */
+enum class TemplateIDPart : int8_t {
+  /** Not a part of an ID template. */
+  None = 0,
+  /** The template's text, drawn before it. */
+  Label,
+  /** The data-block menu. */
+  Browse,
+  /** The name field. */
+  Rename,
+  /** Make a linked data-block local (also the disabled library indicators). */
+  MakeLocal,
+  /** Make a library override local. */
+  Override,
+  /** The user count: make a single-user copy. */
+  Alone,
+  /** Clear the data-block's asset mark. */
+  AssetClear,
+  /** The fake-user toggle. */
+  FakeUser,
+  /** New, or Duplicate when there is a data-block. */
+  New,
+  /** Unpack a packed file. */
+  Unpack,
+  /** Open a file as a data-block. */
+  Open,
+  /** Unlink, by the template's own action or by an operator. */
+  Unlink,
+  /** One of the template's tabs (#Layout::template_id_tabs). */
+  Tab,
+  /** A button another template draws inside this one (a texture's "show in" menu). */
+  Extra,
+};
+
+/** The name of \a part, for the sweep's messages. */
+const char *template_id_part_name(TemplateIDPart part);
+
+/**
+ * Read the RNA pointer an ID template browses, and \a r_part, from any of the template's
+ * buttons. False for a button the template did not make.
  */
 bool template_id_property_get(const Button &button,
                               PointerRNA &r_ptr,
                               PropertyRNA *&r_prop,
-                              int &r_event);
+                              TemplateIDPart &r_part);
+
+/**
+ * How many buttons ID templates made without a #TemplateIDPart since start (each also printed
+ * once as an error): the sweep of ROUND7 U1 A2, read by the Mac harness after every scenario.
+ */
+int template_id_parts_missing();
 
 /**
  * Functions in this namespace are only exposed for unit testing purposes, and

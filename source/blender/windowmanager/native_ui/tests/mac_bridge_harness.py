@@ -318,6 +318,12 @@ step = 0
 
 
 def finish(status):
+    # ROUND7 U1 A2: an ID template drew a button without its part (Blender prints which).
+    missing = getattr(lib, "WM_native_ui_template_id_parts_missing", None)
+    if missing is not None and missing() > 0:
+        report.setdefault("problems", []).append(
+            "%d button(s) of an ID template without a part (TemplateIDPart)" % missing())
+        status = "error"
     report["status"] = status
     with open(REPORT, "w") as f:
         json.dump(report, f, indent=1)

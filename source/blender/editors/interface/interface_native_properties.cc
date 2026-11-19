@@ -90,17 +90,56 @@
 
 namespace blender::ui {
 
-/* The template ID events the native properties use. 5.2 moved Blender's `UI_ID_*` into
- * `interface_template_id.cc` and dropped the ones its buttons no longer carry; these keep the
- * values `template_id_property_get` reports (ROUND7 trial). */
-enum {
-  NATIVE_ID_NOP = 0,
-  NATIVE_ID_BROWSE = 1 << 1,
-  NATIVE_ID_ADD_NEW = 1 << 2,
-  NATIVE_ID_ALONE = 1 << 4,
-  NATIVE_ID_DELETE = 1 << 5,
-};
 namespace {
+
+#if defined(__clang__)
+#  pragma clang diagnostic push
+#  pragma clang diagnostic error "-Wswitch"
+#endif
+/**
+ * Whether \a part of an ID template is one the native picker stands for, so that it is not shown
+ * on its own (ROUND7 U1 A2). The same parts as 5.1.2 told apart by `template_id_cb`; the
+ * template's label, Unpack, a texture's menu, the fake-user toggle and the asset mark are left to
+ * the rules for any button, as then. A closed list: a part added to #TemplateIDPart fails the
+ * build here until it is placed.
+ */
+bool id_template_part_folded(const TemplateIDPart part)
+{
+  switch (part) {
+    case TemplateIDPart::Browse:
+    case TemplateIDPart::Rename:
+    case TemplateIDPart::MakeLocal:
+    case TemplateIDPart::Override:
+    case TemplateIDPart::Alone:
+    case TemplateIDPart::New:
+    case TemplateIDPart::Open:
+    case TemplateIDPart::Unlink:
+      return true;
+    case TemplateIDPart::None:
+    case TemplateIDPart::Label:
+    case TemplateIDPart::AssetClear:
+    case TemplateIDPart::FakeUser:
+    case TemplateIDPart::Unpack:
+    case TemplateIDPart::Tab:
+    case TemplateIDPart::Extra:
+      return false;
+  }
+  return false;
+}
+#if defined(__clang__)
+#  pragma clang diagnostic pop
+#endif
+
+/** #template_id_property_get for the parts the native picker stands for. */
+bool id_template_part_get(const Button &button,
+                          PointerRNA &r_ptr,
+                          PropertyRNA *&r_prop,
+                          TemplateIDPart &r_part)
+{
+  return template_id_property_get(button, r_ptr, r_prop, r_part) &&
+         id_template_part_folded(r_part);
+}
+
 using namespace io::serialize;
 using namespace wm::native_ui;
 
@@ -1114,15 +1153,18 @@ std::string id_template_key(const PointerRNA &ptr, PropertyRNA *prop)
          (path ? *path : RNA_struct_identifier(ptr.type)) + ":" + RNA_property_identifier(prop);
 }
 
-/** The button of the ID template browsing \a prop of \a ptr with the role \a event. */
-Button *id_template_part(const Block &block, const PointerRNA &ptr, PropertyRNA *prop, int event)
+/** The button of the ID template browsing \a prop of \a ptr that is its \a part. */
+Button *id_template_part(const Block &block,
+                         const PointerRNA &ptr,
+                         PropertyRNA *prop,
+                         const TemplateIDPart part)
 {
   for (const auto &button : block.buttons_ptrs) {
     PointerRNA part_ptr;
     PropertyRNA *part_prop;
-    int part_event;
-    if (template_id_property_get(*button, part_ptr, part_prop, part_event) &&
-        part_event == event && part_prop == prop && part_ptr.data == ptr.data)
+    TemplateIDPart button_part;
+    if (id_template_part_get(*button, part_ptr, part_prop, button_part) &&
+        button_part == part && part_prop == prop && part_ptr.data == ptr.data)
     {
       return button.get();
     }
@@ -1187,7 +1229,7 @@ bool apply_id_template(bContext *C,
   }
   else if (action == "new") {
     /* New, or a copy when there is an ID, as the template's own button does. */
-    Button *button = id_template_part(block, ptr, prop, NATIVE_ID_ADD_NEW);
+    Button *button = id_template_part(block, ptr, prop, TemplateIDPart::New);
     if (!button || !button->optype || !button->optype->exec || r_operator_type) {
       return false;
     }
@@ -1860,11 +1902,8 @@ class Writer {
     const std::string edit_key = id_template_key(ptr, prop);
     const std::string key = this->key(edit_key);
     data.edits.add_overwrite(key, {Edit::Kind::Picker, panel, edit_key});
-    const Button *new_button = id_template_part(block, ptr, prop, NATIVE_ID_ADD_NEW);
-    const Button *unlink = id_template_part(block, ptr, prop, NATIVE_ID_DELETE);
-    if (!unlink) {
-      unlink = id_template_part(block, ptr, prop, NATIVE_ID_NOP);
-    }
+    const Button *new_button = id_template_part(block, ptr, prop, TemplateIDPart::New);
+    const Button *unlink = id_template_part(block, ptr, prop, TemplateIDPart::Unlink);
     const bool fake_user = id && !ID_IS_LINKED(id) &&
                            !ELEM(GS(id->name), ID_GR, ID_SCE, ID_SCR, ID_OB, ID_WS);
     const std::string preview = id ? id_preview_path(C, id) : "";
@@ -1905,7 +1944,7 @@ class Writer {
           new_button && new_button->optype && new_button->optype->exec &&
               !(new_button->flag & BUT_DISABLED),
           id && unlink && !(RNA_property_flag(prop) & PROP_NEVER_NULL),
-          id && id->us > 1 && id_template_part(block, ptr, prop, NATIVE_ID_ALONE),
+          id && id->us > 1 && id_template_part(block, ptr, prop, TemplateIDPart::Alone),
           fake_user,
           buffer.CreateVector(options_),
           buffer.CreateString(preview),
@@ -2603,8 +2642,8 @@ bool value_button(const Button &but)
   }
   PointerRNA template_ptr;
   PropertyRNA *template_prop;
-  int template_event;
-  if (template_id_property_get(but, template_ptr, template_prop, template_event)) {
+  TemplateIDPart template_part;
+  if (id_template_part_get(but, template_ptr, template_prop, template_part)) {
     return false;
   }
   const PropertyType type = RNA_property_type(but.rnaprop);
@@ -3279,9 +3318,9 @@ static std::string panels_walk(bContext *C,
       for (const auto &button : block->buttons_ptrs) {
         PointerRNA template_ptr;
         PropertyRNA *template_prop;
-        int event;
-        if (template_id_property_get(*button, template_ptr, template_prop, event)) {
-          if (event != NATIVE_ID_BROWSE) {
+        TemplateIDPart part;
+        if (id_template_part_get(*button, template_ptr, template_prop, part)) {
+          if (part != TemplateIDPart::Browse) {
             combined.insert(button.get());
           }
           if (ID *id = RNA_property_pointer_get(&template_ptr, template_prop).owner_id) {
@@ -3656,9 +3695,9 @@ static std::string panels_walk(bContext *C,
       }
       PointerRNA template_ptr;
       PropertyRNA *template_prop;
-      int template_event;
-      if (template_id_property_get(but, template_ptr, template_prop, template_event)) {
-        if (template_event == NATIVE_ID_BROWSE) {
+      TemplateIDPart template_part;
+      if (id_template_part_get(but, template_ptr, template_prop, template_part)) {
+        if (template_part == TemplateIDPart::Browse) {
           const std::string key = id_template_key(template_ptr, template_prop);
           if (execute) {
             if (target_panel && *requested_key == key && !applied) {
@@ -4522,9 +4561,9 @@ template<typename Fn, typename IDFn> void for_each_node_field(Block &block, Fn f
     Button &but = *button;
     PointerRNA template_ptr;
     PropertyRNA *template_prop;
-    int template_event;
-    if (template_id_property_get(but, template_ptr, template_prop, template_event)) {
-      if (template_event == NATIVE_ID_BROWSE &&
+    TemplateIDPart template_part;
+    if (id_template_part_get(but, template_ptr, template_prop, template_part)) {
+      if (template_part == TemplateIDPart::Browse &&
           seen.insert(id_template_key(template_ptr, template_prop)).second)
       {
         id_fn(template_ptr, template_prop);

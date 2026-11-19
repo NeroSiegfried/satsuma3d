@@ -346,27 +346,153 @@ void context_active_but_prop_get_templateID(const bContext *C,
   *r_prop = prop;
 }
 
+/* ROUND7 U1 A2: each button an ID template makes says what it is for in its own context, read
+ * by native interfaces. Names of the context entries; the pointer and property are upstream's
+ * `template_id_ptr` / `template_id_prop` where the template's layout set them (#template_ID),
+ * else the part's own (the tabs, #template_ID_tabs, whose layout does not). */
+static constexpr const char *TEMPLATE_ID_PART = "template_id_part";
+static constexpr const char *TEMPLATE_ID_PART_PTR = "template_id_part_ptr";
+static constexpr const char *TEMPLATE_ID_PART_PROP = "template_id_part_prop";
+
+const char *template_id_part_name(const TemplateIDPart part)
+{
+  switch (part) {
+    case TemplateIDPart::None:
+      return "None";
+    case TemplateIDPart::Label:
+      return "Label";
+    case TemplateIDPart::Browse:
+      return "Browse";
+    case TemplateIDPart::Rename:
+      return "Rename";
+    case TemplateIDPart::MakeLocal:
+      return "MakeLocal";
+    case TemplateIDPart::Override:
+      return "Override";
+    case TemplateIDPart::Alone:
+      return "Alone";
+    case TemplateIDPart::AssetClear:
+      return "AssetClear";
+    case TemplateIDPart::FakeUser:
+      return "FakeUser";
+    case TemplateIDPart::New:
+      return "New";
+    case TemplateIDPart::Unpack:
+      return "Unpack";
+    case TemplateIDPart::Open:
+      return "Open";
+    case TemplateIDPart::Unlink:
+      return "Unlink";
+    case TemplateIDPart::Tab:
+      return "Tab";
+    case TemplateIDPart::Extra:
+      return "Extra";
+  }
+  return "?";
+}
+
+static int template_id_parts_missing_count = 0;
+
+int template_id_parts_missing()
+{
+  return template_id_parts_missing_count;
+}
+
+/** For the Mac harness, which fails a scenario when this is not 0 (ROUND7 U1 A2). */
+extern "C" int WM_native_ui_template_id_parts_missing()
+{
+  return template_id_parts_missing();
+}
+
+namespace {
+
+/**
+ * Marks each button an ID template makes with its #TemplateIDPart, in the button's own context
+ * (ROUND7 U1 A2). Every button made since the previous mark gets the part; one made after the
+ * last mark is counted and printed by #finish: a button the template makes without a part.
+ * `tests/python/bl_native_shell_sources.py` checks in the source that every button the
+ * templates make is followed by a mark.
+ */
+class TemplateIDParts {
+  Block *block_;
+  const TemplateID &template_ui_;
+  int64_t from_;
+
+ public:
+  TemplateIDParts(Block *block, const TemplateID &template_ui)
+      : block_(block), template_ui_(template_ui), from_(block->buttons_ptrs.size())
+  {
+  }
+
+  void mark(const TemplateIDPart part)
+  {
+    const int64_t end = block_->buttons_ptrs.size();
+    for (int64_t i = from_; i < end; i++) {
+      Button &but = *block_->buttons_ptrs[i];
+      auto store = std::make_unique<bContextStore>();
+      if (but.context) {
+        store->entries = but.context->entries;
+      }
+      if (!but.context || !CTX_store_ptr_lookup(but.context, "template_id_ptr")) {
+        std::string prop_identifier = RNA_property_identifier(template_ui_.prop);
+        if (RNA_property_is_idprop(template_ui_.prop)) {
+          prop_identifier = RNA_path_name_to_infix(prop_identifier);
+        }
+        store->entries.append(bContextStoreEntry{TEMPLATE_ID_PART_PTR, template_ui_.ptr});
+        store->entries.append(bContextStoreEntry{TEMPLATE_ID_PART_PROP, prop_identifier});
+      }
+      store->entries.append(bContextStoreEntry{TEMPLATE_ID_PART, int64_t(part)});
+      store->used = true;
+      but.context = store.get();
+      block_->contexts.append(std::move(store));
+    }
+    from_ = end;
+  }
+
+  void finish()
+  {
+    const int64_t end = block_->buttons_ptrs.size();
+    for (int64_t i = from_; i < end; i++) {
+      const Button &but = *block_->buttons_ptrs[i];
+      template_id_parts_missing_count++;
+      printf("Error: ID template of %s.%s made a button without a part (\"%s\", type %d): "
+             "see TemplateIDPart (ROUND7 U1 A2)\n",
+             RNA_struct_identifier(template_ui_.ptr.type),
+             RNA_property_identifier(template_ui_.prop),
+             but.str.c_str(),
+             int(but.type));
+    }
+    from_ = end;
+  }
+};
+
+}  // namespace
+
 bool template_id_property_get(const Button &button,
                               PointerRNA &r_ptr,
                               PropertyRNA *&r_prop,
-                              int &r_event)
+                              TemplateIDPart &r_part)
 {
-  if (!button.func_argN) {
+  if (!button.context) {
     return false;
   }
-  if (button.block_create_func == id_search_menu) {
-    r_event = UI_ID_BROWSE;
-  }
-  /* ROUND7 trial: 5.2 replaced `template_id_cb` (whose second argument was the event) with
-   * lambdas set by `button_func_set`, so the New, Open, Unlink and other buttons of a template
-   * can no longer be told apart here. Only the browse menu is recognized until the template
-   * marks its buttons another way (ROUND7 U1). */
-  else {
+  const std::optional<int64_t> part = CTX_store_int_lookup(button.context, TEMPLATE_ID_PART);
+  if (!part || *part == int64_t(TemplateIDPart::None)) {
     return false;
   }
-  const TemplateID *template_ui = static_cast<const TemplateID *>(button.func_argN);
-  r_ptr = template_ui->ptr;
-  r_prop = template_ui->prop;
+  const PointerRNA *ptr = CTX_store_ptr_lookup(button.context, "template_id_ptr");
+  std::optional<StringRefNull> prop_name = CTX_store_string_lookup(button.context,
+                                                                   "template_id_prop");
+  if (!ptr || !prop_name) {
+    ptr = CTX_store_ptr_lookup(button.context, TEMPLATE_ID_PART_PTR);
+    prop_name = CTX_store_string_lookup(button.context, TEMPLATE_ID_PART_PROP);
+  }
+  if (!ptr || !prop_name) {
+    return false;
+  }
+  r_ptr = *ptr;
+  r_prop = RNA_struct_find_property(&r_ptr, prop_name->c_str());
+  r_part = TemplateIDPart(*part);
   return r_prop != nullptr;
 }
 
@@ -1104,6 +1230,7 @@ static void template_ID(const bContext *C,
 
   Block *block = layout.block();
   block_align_begin(block);
+  TemplateIDParts parts(block, template_ui);
 
   if (idptr.has_type()) {
     type = idptr.type;
@@ -1112,6 +1239,7 @@ static void template_ID(const bContext *C,
   if (text && !text->is_empty()) {
     /* Add label respecting the separated layout property split state. */
     uiItemL_respect_property_split(&layout, *text, ICON_NONE);
+    parts.mark(TemplateIDPart::Label);
   }
 
   if (flag & UI_ID_BROWSE) {
@@ -1128,6 +1256,7 @@ static void template_ID(const bContext *C,
                                     live_icon,
                                     but_func_argN_free<TemplateID>,
                                     but_func_argN_copy<TemplateID>);
+    parts.mark(TemplateIDPart::Browse);
   }
 
   /* text button with name */
@@ -1159,6 +1288,7 @@ static void template_ID(const bContext *C,
                     0,
                     0,
                     RNA_struct_ui_description(type));
+    parts.mark(TemplateIDPart::Rename);
     /* Handle undo through the #button_func_set set below. Default undo handling from the button
      * code (see #ui_apply_but_undo) would not work here, as the new name is not yet applied to the
      * ID. */
@@ -1192,6 +1322,7 @@ static void template_ID(const bContext *C,
                              0,
                              0,
                              TIP_("Packed library data-block, click to unpack and make local"));
+          parts.mark(TemplateIDPart::MakeLocal);
         }
         else if (id->tag & ID_TAG_INDIRECT) {
           but = uiDefIconBut(block,
@@ -1206,6 +1337,7 @@ static void template_ID(const bContext *C,
                              0,
                              TIP_("Indirect library data-block, cannot be made local, "
                                   "Shift + Click to create a library override hierarchy"));
+          parts.mark(TemplateIDPart::MakeLocal);
         }
         else {
           but = uiDefIconBut(block,
@@ -1220,6 +1352,7 @@ static void template_ID(const bContext *C,
                              0,
                              TIP_("Direct linked library data-block, click to make local, "
                                   "Shift + Click to create a library override"));
+          parts.mark(TemplateIDPart::MakeLocal);
         }
 
         if (disabled) {
@@ -1260,6 +1393,7 @@ static void template_ID(const bContext *C,
             0,
             TIP_("Library override of linked data-block, click to make fully local, "
                  "Shift + Click to clear the library override and toggle if it can be edited"));
+        parts.mark(TemplateIDPart::Override);
         button_func_set(but,
                         [pprop = pprop](bContext &C) mutable { template_ui_override(C, pprop); });
       }
@@ -1283,6 +1417,7 @@ static void template_ID(const bContext *C,
           0,
           0,
           TIP_("Display number of users of this data (click to make a single-user copy)"));
+      parts.mark(TemplateIDPart::Alone);
       but->flag |= BUT_UNDO;
       button_func_set(but, [pprop = pprop](bContext &C) mutable { template_ui_alone(C, pprop); });
 
@@ -1314,6 +1449,7 @@ static void template_ID(const bContext *C,
                       UI_UNIT_X,
                       UI_UNIT_Y,
                       std::nullopt);
+        parts.mark(TemplateIDPart::AssetClear);
       }
       else if (!ELEM(GS(id->name), ID_GR, ID_SCE, ID_SCR, ID_OB, ID_WS) && (hide_buttons == false))
       {
@@ -1330,6 +1466,7 @@ static void template_ID(const bContext *C,
                       0,
                       0,
                       std::nullopt);
+        parts.mark(TemplateIDPart::FakeUser);
       }
     }
   }
@@ -1337,6 +1474,7 @@ static void template_ID(const bContext *C,
   if ((flag & UI_ID_ADD_NEW) && (hide_buttons == false)) {
     template_id_def_new_but(
         block, id, template_ui, type, newop, editable, flag & UI_ID_OPEN, false, UI_UNIT_X);
+    parts.mark(TemplateIDPart::New);
   }
 
   /* Due to space limit in UI - skip the "open" icon for packed data, and allow to unpack.
@@ -1352,6 +1490,7 @@ static void template_ID(const bContext *C,
                         UI_UNIT_X,
                         UI_UNIT_Y,
                         TIP_("Packed File, click to unpack"));
+    parts.mark(TemplateIDPart::Unpack);
     button_operator_ptr_ensure(but);
 
     RNA_string_set(but->opptr, "id_name", id->name + 2);
@@ -1382,6 +1521,7 @@ static void template_ID(const bContext *C,
                               w,
                               UI_UNIT_Y,
                               std::nullopt);
+      parts.mark(TemplateIDPart::Open);
     }
     else {
       but = uiDefIconTextBut(block,
@@ -1394,6 +1534,7 @@ static void template_ID(const bContext *C,
                              UI_UNIT_Y,
                              nullptr,
                              std::nullopt);
+      parts.mark(TemplateIDPart::Open);
     }
 
     if ((idfrom && !ID_IS_EDITABLE(idfrom)) || !editable) {
@@ -1418,6 +1559,7 @@ static void template_ID(const bContext *C,
                           UI_UNIT_X,
                           UI_UNIT_Y,
                           std::nullopt);
+      parts.mark(TemplateIDPart::Unlink);
       /* so we can access the template from operators, font unlinking needs this */
     }
     else {
@@ -1435,6 +1577,7 @@ static void template_ID(const bContext *C,
             0,
             TIP_("Unlink data-block "
                  "(Shift + Click to set users to zero, data will then not be saved)"));
+        parts.mark(TemplateIDPart::Unlink);
         button_func_set(but,
                         [pprop = pprop](bContext &C) mutable { template_ui_delete(C, pprop); });
 
@@ -1453,7 +1596,9 @@ static void template_ID(const bContext *C,
 
   if (template_ui.idcode == ID_TE) {
     uiTemplateTextureShow(&layout, C, &template_ui.ptr, template_ui.prop);
+    parts.mark(TemplateIDPart::Extra);
   }
+  parts.finish();
   block_align_end(block);
 }
 
@@ -1489,6 +1634,7 @@ static void template_ID_tabs(const bContext *C,
 
   Block *block = layout.block();
   const uiStyle *style = style_get_dpi();
+  TemplateIDParts parts(block, template_id);
 
   for (ID *id : BKE_id_ordered_list(template_id.idlb)) {
     const int name_width = fontstyle_string_width(&style->widget, id->name + 2);
@@ -1507,6 +1653,7 @@ static void template_ID_tabs(const bContext *C,
                                                              0.0f,
                                                              sizeof(id->name) - 2,
                                                              ""));
+    parts.mark(TemplateIDPart::Tab);
     button_func_set(tab, [id = id, template_ui = template_id](bContext &C) mutable {
       template_ID_set_property_exec_fn(&C, &template_ui, id);
     });
@@ -1534,8 +1681,10 @@ static void template_ID_tabs(const bContext *C,
                                   flag & UI_ID_OPEN,
                                   true,
                                   but_height);
+    parts.mark(TemplateIDPart::New);
     button_drawflag_enable(but, but_align);
   }
+  parts.finish();
 }
 
 static void template_id(Layout &layout,

@@ -1238,4 +1238,55 @@ check('"Select Menu…"' in (SWIFT / 'DocumentWindow.swift').read_text(encoding=
       'startswith("select_menu:")' in bridge_text and 'RNA_boolean_set(&props, "enumerate", true);' in bridge_text,
       "R6 TOUCH-4: the long-press menu has Select Menu…, the list of what is under the finger")
 
+
+# ROUND7 U1 A1: Blender's button types cross to check scripts and the Mac harness by name, never by
+# number. 5.2 added `ButtonType::TextBox` after `Text`, which moved every later type by one: the
+# harness's "Num" (6) and "Tab" (16) then named other types, and the `touch` scenario found no
+# number field and no workspace tab. The names come from one closed list in the build.
+ui_c_text = (ROOT / 'source/blender/editors/include/UI_interface_c.hh').read_text(encoding='utf-8')
+touch_types = touch_source[touch_source.index('const char *touch_button_type_name('):]
+touch_types = touch_types[:touch_types.index('\n}\n')]
+harness_text = (SWIFT.parents[1] / 'native_ui/tests/mac_bridge_harness.py').read_text(encoding='utf-8')
+button_types = re.findall(r'^  (\w+),?$', ui_c_text[ui_c_text.index('enum class ButtonType'):
+                                                    ui_c_text.index('};', ui_c_text.index('enum class ButtonType'))],
+                          re.M)
+check(len(button_types) > 40 and all('case ButtonType::%s:\n      return "%s";' % (t, t) in touch_types
+                                     for t in button_types) and 'default:' not in touch_types,
+      "R7 A1: every ButtonType has its name for scripts, in a closed list")
+check(not re.search(r'@[A-Z_]+\+[A-Z_]+#-?\d', snapshots_text) and 'is a number; name it' in snapshots_text and
+      not re.search(r'BUTTON_\w+(, \w+)* = -?\d', harness_text) and 'kind == -2' not in harness_text and
+      'std::to_string(int(button.type))' not in bridge_text,
+      "R7 A1: check scripts and the harness name button types; a number is refused")
+
+# ROUND7 U1 A2: every button an ID template makes carries its part (TemplateIDPart), so the native
+# picker tells New, Open, Unlink and the rest apart without a callback's address. In the source:
+# each place `template_ID` and `template_ID_tabs` make a button is followed by a mark before the
+# next one; at run time `TemplateIDParts::finish` counts a button left unmarked, which the Mac
+# harness reads after every scenario.
+template_id_text = (ROOT / 'source/blender/editors/interface/templates/interface_template_id.cc').read_text(encoding='utf-8')
+MAKES = re.compile(r'\b(uiDef\w+|template_add_button_search_menu|template_id_def_new_but|'
+                   r'uiItemL_respect_property_split|uiTemplateTextureShow|uiItem\w+|button_def\w*)\(')
+for function in ('static void template_ID(', 'static void template_ID_tabs('):
+    body = template_id_text[template_id_text.index(function):]
+    body = body[body.index('\n{\n'):body.index('\n}\n')]
+    events = sorted([(m.start(), 'make', m.group(1)) for m in MAKES.finditer(body)] +
+                    [(m.start(), 'mark', '') for m in re.finditer(r'\bparts\.mark\(TemplateIDPart::\w+\)', body)])
+    unmarked = [name for (_, kind, name), (_, following, _) in zip(events, events[1:] + [(0, 'end', '')])
+                if kind == 'make' and following != 'mark']
+    for name in unmarked:
+        print('interface_template_id.cc: %s makes a button with %s and marks no TemplateIDPart after it' %
+              (function.split()[-1].rstrip('('), name))
+    check(not unmarked and 'parts.finish();' in body and events,
+          "R7 A2: every button %s makes is marked with its part" % function.split()[-1].rstrip('('))
+check('block_create_func == id_search_menu' not in template_id_text and 'template_id_cb' not in template_id_text and
+      'CTX_store_int_lookup(button.context, TEMPLATE_ID_PART)' in template_id_text,
+      "R7 A2: a template's part is read from the button's context, not from its callback")
+native_properties_text = (ROOT / 'source/blender/editors/interface/interface_native_properties.cc').read_text(encoding='utf-8')
+folded = native_properties_text[native_properties_text.index('bool id_template_part_folded('):]
+folded = folded[:folded.index('\n}\n')]
+check('NATIVE_ID_' not in native_properties_text and 'default:' not in folded and
+      'pragma clang diagnostic error "-Wswitch"' in native_properties_text[:native_properties_text.index('bool id_template_part_folded(')] and
+      'WM_native_ui_template_id_parts_missing' in harness_text,
+      "R7 A2: the native picker places every part in a closed list; the harness fails on an unmarked button")
+
 print('PASS: native shell sources ' + json.dumps(checks))
