@@ -92,6 +92,18 @@ main() {
   fi
   mkdir -p "$logs"
 
+  # 0. The library set (ROUND7 U1 B1, L3; R7-10): the folder must be the set this source records
+  # (`library_set.txt`), every library at the source's pin or kept with its reason. A set that is
+  # not refuses here, before anything is built; there is no setting that passes it.
+  step libraries
+  if ! "$python" -B "$release/check_library_set.py" --libdir "$LIBDIR" > "$logs/libraries.log" 2>&1; then
+    sed 's/^/  /' "$logs/libraries.log"
+    fail "the iOS libraries at $LIBDIR are not the set this source is built with (release/ios/library_set.txt)"
+  fi
+  local library_set
+  library_set="$(sed -n 's/^identity //p' "$release/library_set.txt")"
+  tail -1 "$logs/libraries.log"
+
   # The commit the build names as its source.
   local commit dirty=""
   commit="$(git -C "$checkout" rev-parse HEAD)"
@@ -201,6 +213,8 @@ main() {
      --without-plugins) > "$logs/prepare.log" 2>&1 \
     || fail_log prepare
   tail -1 "$logs/prepare.log"
+  # The set it was built with, which `upload_testflight.sh` checks again (ROUND7 U1 B1, L3).
+  plutil -replace SatsumaLibrarySet -string "$library_set" "$prepared/Info.plist"
   # Encryption (ROUND5 8M.2, E6 and E7; decisions 98-99): the check lists every cipher in the app in
   # three groups (a general encryption library; format ciphers on the reviewed list; unreviewed), and
   # writes the key from the rule: ITSAppUsesNonExemptEncryption = false only when there is no general
@@ -222,11 +236,11 @@ main() {
   # 7. Checks.
   step checks
   "$python" -B - "$prepared" "$BUNDLE_ID" "$PRODUCT_NAME" "$MARKETING_VERSION" "$BUILD_NUMBER" \
-    "$SOURCE_URL" "$MINIMUM_OS" "$commit" "$encryption" "$ENCRYPTION_CLAIM" "$release" <<'PYTHON' \
+    "$SOURCE_URL" "$MINIMUM_OS" "$commit" "$encryption" "$ENCRYPTION_CLAIM" "$release" "$library_set" <<'PYTHON' \
     || fail "the prepared app's identity is wrong"
 import plistlib, sys
 from pathlib import Path
-app, bundle_id, name, version, build, source, minimum, commit, encryption, claim, release = sys.argv[1:]
+app, bundle_id, name, version, build, source, minimum, commit, encryption, claim, release, library_set = sys.argv[1:]
 sys.path.insert(0, release)
 from check_no_encryption_library import key_for
 info = plistlib.loads((Path(app) / 'Info.plist').read_bytes())
@@ -234,6 +248,7 @@ expected = {
     'CFBundleIdentifier': bundle_id, 'CFBundleName': name, 'CFBundleDisplayName': name,
     'CFBundleShortVersionString': version, 'CFBundleVersion': build,
     'SatsumaSourceURL': source, 'SatsumaSourceCommit': commit,
+    'SatsumaLibrarySet': library_set,
     'MinimumOSVersion': minimum, 'UIDeviceFamily': [2],
     'CFBundleSupportedPlatforms': ['iPhoneOS'],
 }

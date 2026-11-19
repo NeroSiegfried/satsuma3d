@@ -1,0 +1,74 @@
+# The iPad library set this source is built with (ROUND7 U1 B1, L1; R7-10, R7-12).
+#
+# Read by `release/ios/check_library_set.py`, which `build_testflight.sh` and `upload_testflight.sh`
+# run: it confirms the library folder at hand *is* this set (`identity`), and compares each
+# library's version here with the pin in this source's
+# `build_files/build_environment/cmake/versions.cmake`. A mismatch refuses, unless the library has a
+# `kept` line saying why (R7-12). A set that does not match the source may still be put on a
+# device for a look (UF), never archived or sent.
+#
+# Lines:
+#   identity git <commit>      the folder is a git checkout at exactly this commit, with no changes
+#   identity stamp <id>        the folder holds `.satsuma_library_set` with `identity <id>`, written
+#                              by the builder when it builds a set here (U2, `stamp_library_set.py`)
+#   from <text>                where the build came from
+#   library <name> <folder> <PIN_VARIABLE> <version>   one per library the app links; <folder> is
+#                              under the set, <version> as `versions.cmake` writes it
+#   kept <name> because <text> a library kept at another version than the pin, and why
+#
+# Today's set (2026-11-19): the libraries the 5.1.2 app links (its link line: 44 folders under
+# `lib/ios_arm64`, Python derived from the set's, NumPy packaged from it, FlatBuffers' headers and
+# `flatc`). Their versions are Blender 5.1.2's pins, checked against the set's own headers for
+# PNG, SQLite, OpenEXR, OpenImageIO, FFmpeg, Python, OIDN, Embree, OpenPGL, Manifold, Brotli,
+# zlib and TBB (ROUND7 U1 evidence).
+
+identity git f9d24920ccc312b254a86ab4ba2d596b6a8ba9cb
+from https://projects.blender.org/WilliamReynish/lib-ios_arm64.git, branch python-3.13: the iOS port author's set ("Update iOS libraries for Blender 5.1 with Python 3.13", 5cb62a9e), with FlatBuffers 25.2.10 added for the native interface (f9d24920)
+
+library abseil abseil ABSEIL_VERSION 20250814.1
+library alembic alembic ALEMBIC_VERSION 1.8.3
+library aom aom AOM_VERSION 3.13.1
+library blosc blosc BLOSC_VERSION 1.21.1
+library brotli brotli BROTLI_VERSION 1.0.9
+library bzip2 bzip2 BZIP2_VERSION 1.0.8
+library ceres ceres CERES_VERSION 0c70ed3a1a2d6ba47c06c7e8b3b040880bc474db
+library embree embree EMBREE_VERSION 4.4.0
+library ffi ffi FFI_VERSION 3.5.2
+library ffmpeg ffmpeg FFMPEG_VERSION 7.1.1
+library fftw3 fftw3 FFTW_VERSION 3.3.10
+library fmt fmt FMT_VERSION 12.1.0
+library freetype freetype FREETYPE_VERSION 2.13.3
+library gmp gmp GMP_VERSION 6.3.0
+library haru haru HARU_VERSION 2.4.5
+library imath imath IMATH_VERSION 3.2.2
+library jpeg jpeg JPEG_VERSION 2.1.3
+library lame lame LAME_VERSION 3.100
+library lzma lzma LZMA_VERSION 5.2.5
+library manifold manifold MANIFOLD_VERSION v3.2.1
+library materialx materialx MATERIALX_VERSION 1.39.4
+library ogg ogg OGG_VERSION 1.3.5
+library opencolorio opencolorio OPENCOLORIO_VERSION 2.5.0
+library openexr openexr OPENEXR_VERSION 3.4.3
+library openimagedenoise openimagedenoise OIDN_VERSION 2.4.1
+library openimageio openimageio OPENIMAGEIO_VERSION v3.1.7.0
+library openjpeg openjpeg OPENJPEG_VERSION 2.5.3
+library openpgl openpgl OPENPGL_VERSION v0.6.0
+library opensubdiv opensubdiv OPENSUBDIV_VERSION v3_7_0
+library openvdb openvdb OPENVDB_VERSION 13.0.0
+library opus opus OPUS_VERSION 1.3.1
+library png png PNG_VERSION 1.6.50
+library potrace potrace POTRACE_VERSION 1.16
+library pugixml pugixml PUGIXML_VERSION 1.10
+library sqlite sqlite SQLITE_VERSION 3.50.4
+library tbb tbb TBB_VERSION v2022.3.0
+library theora theora THEORA_VERSION 1.1.1
+library vorbis vorbis VORBIS_VERSION 1.3.7
+library vpx vpx VPX_VERSION 1.15.2
+library webp webp WEBP_VERSION 1.6.0
+library x264 x264 X264_VERSION 35fe20d1ba49918ec739a5b068c208ca82f977f7
+library x265 x265 X265_VERSION 3cf6c1e53037eb9e198860365712e1bafb22f7c6
+library zlib zlib ZLIB_VERSION 1.3.1
+library zstd zstd ZSTD_VERSION 1.5.7
+library python python PYTHON_VERSION 3.13.9
+library numpy python NUMPY_VERSION 2.3.4
+library flatbuffers flatbuffers FLATBUFFERS_VERSION 25.2.10

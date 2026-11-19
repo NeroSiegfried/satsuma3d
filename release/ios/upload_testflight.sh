@@ -70,6 +70,7 @@ main() {
   ENCRYPTION_CLAIM=ask
   TEAM_ID=
   BUILD_DIR="$workspace/build_ios_testflight"
+  LIBDIR="$checkout/lib/ios_arm64"
   REMOTE=github
   BRANCH=ipad/main
   if [ -f "$settings" ]; then
@@ -98,12 +99,15 @@ main() {
   commit="$(read_key SatsumaSourceCommit)"
   name="$(read_key CFBundleDisplayName)"
   encryption="$(read_key ITSAppUsesNonExemptEncryption)"
+  local library_set
+  library_set="$(read_key SatsumaLibrarySet)"
 
   echo "Would send to App Store Connect:"
   echo "  app        $name ($bundle_id)"
   echo "  version    $version"
   echo "  build      $build"
   echo "  commit     $commit"
+  echo "  libraries  $library_set"
   echo "  archive    $archive"
   echo "  package    $ipa"
   echo "  ITSAppUsesNonExemptEncryption  $encryption"
@@ -127,6 +131,21 @@ main() {
         || problems+=("ITSAppUsesNonExemptEncryption is $encryption, but the rule writes $expected for \"$verdict\" with ENCRYPTION_CLAIM=$ENCRYPTION_CLAIM") ;;
     *) problems+=("the encryption check could not read the program or the claim: $verdict") ;;
   esac
+
+  # The library set (ROUND7 U1 B1, L3): what build_testflight.sh would have refused is refused here.
+  # The archive names the set it was built with; that must be the set its source commit records,
+  # and the folder at hand must still be that set with every version matching or kept.
+  local recorded libraries_output libraries_status=0
+  recorded="$(git -C "$checkout" show "$commit:release/ios/library_set.txt" 2>/dev/null | sed -n 's/^identity //p' || true)"
+  if [ -z "$recorded" ]; then
+    problems+=("commit ${commit:0:11} records no library set (release/ios/library_set.txt)")
+  elif [ "$library_set" != "$recorded" ]; then
+    problems+=("the archive was built with library set '$library_set', its source records '$recorded'")
+  fi
+  libraries_output="$(python3 -B "$checkout/release/ios/check_library_set.py" --libdir "$LIBDIR" \
+      --source-commit "$commit" 2>&1)" || libraries_status=$?
+  echo "$libraries_output" | sed 's/^/    /'
+  [ "$libraries_status" -eq 0 ] || problems+=("the library check refuses: $(echo "$libraries_output" | tail -1)")
 
   local tag="testers/$version-$build"
   if ! git -C "$checkout" cat-file -e "$commit^{commit}" 2>/dev/null; then
