@@ -316,7 +316,46 @@ report = {"steps": []}
 subs = {}
 step = 0
 
+# ROUND7 U1: where a scenario's time goes, and how far a run that timed out had got. Every tick is
+# timed; `<report>.progress` holds the last step and the recent ticks, which `mac_bridge_check.py`
+# reads when the run is stopped by the clock.
+_timing = {"loaded": time.monotonic(), "ticks": []}
+
+
+def _progress(state):
+    try:
+        with open(REPORT + ".progress", "w") as f:
+            json.dump({"state": state, "step": step,
+                       "seconds_since_script": round(time.monotonic() - _timing["loaded"], 1),
+                       "ticks": _timing["ticks"][-30:]}, f)
+    except OSError:
+        pass
+
+
+def _timed(tick):
+    def run():
+        start = time.monotonic()
+        _progress("inside the tick after step %d" % step)
+        try:
+            return tick()
+        finally:
+            end = time.monotonic()
+            _timing["ticks"].append((step, round(start - _timing["loaded"], 2), round(end - start, 2)))
+            _progress("between ticks")
+    return run
+
+
+_progress("script loaded, waiting for the first tick")
+
+
 def finish(status):
+    ticks = _timing["ticks"]
+    report["timing"] = {
+        "seconds_since_script": round(time.monotonic() - _timing["loaded"], 1),
+        "seconds_inside_ticks": round(sum(t[2] for t in ticks), 1),
+        "ticks": len(ticks),
+        "slowest_ticks": sorted(ticks, key=lambda t: -t[2])[:6],
+    }
     # ROUND7 U1 A2: an ID template drew a button without its part (Blender prints which).
     missing = getattr(lib, "WM_native_ui_template_id_parts_missing", None)
     if missing is not None and missing() > 0:
@@ -2611,9 +2650,9 @@ def tick_waiting():
     return 0.3
 
 
-bpy.app.timers.register({"touch": tick_touch, "material": tick_material, "insets": tick_insets, "tabs": tick_tabs, "precision": tick_precision, "reveal": tick_reveal, "knife": tick_knife, "menus": tick_menus, "mirror": tick_mirror,
+bpy.app.timers.register(_timed({"touch": tick_touch, "material": tick_material, "insets": tick_insets, "tabs": tick_tabs, "precision": tick_precision, "reveal": tick_reveal, "knife": tick_knife, "menus": tick_menus, "mirror": tick_mirror,
                          "extensions": tick_extensions, "keys": tick_keys,
                          "numinput": tick_numinput, "render": tick_render,
                          "fingers": tick_fingers, "undo": tick_undo,
-                         "tolerance": tick_tolerance, "waiting": tick_waiting}.get(SCENARIO, tick_actions),
+                         "tolerance": tick_tolerance, "waiting": tick_waiting}.get(SCENARIO, tick_actions)),
                         first_interval=1.0)

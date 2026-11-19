@@ -20,8 +20,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+# Seconds a scenario may run, startup included. A run stopped by it exits 3 (a failure exits 1).
+TIMEOUT = 300
 
 
 def main():
@@ -53,13 +58,28 @@ def main():
         if args.scenario in ("fingers", "undo", "tolerance", "waiting"):
             # Events made by the scenario, as a finger's would arrive (ROUND6 TOUCH).
             extra = ["--enable-event-simulate"]
-        subprocess.run([args.blender, "--factory-startup", *extra, "--python", os.path.join(HERE, "mac_bridge_harness.py"),
-                        "--", directory, report, args.scenario,
-                        os.path.join(HERE, "..", "..", "..", "..", "..", "release", "ios", "branding_allowed.txt"),
-                        os.path.join(HERE, "..", "..", "..", "..", "..", "release", "ios", "key_stand_ins.txt")],
-                       check=True, timeout=300, env=env)
+        started = time.monotonic()
+        try:
+            subprocess.run([args.blender, "--factory-startup", *extra, "--python",
+                            os.path.join(HERE, "mac_bridge_harness.py"),
+                            "--", directory, report, args.scenario,
+                            os.path.join(HERE, "..", "..", "..", "..", "..", "release", "ios", "branding_allowed.txt"),
+                            os.path.join(HERE, "..", "..", "..", "..", "..", "release", "ios", "key_stand_ins.txt")],
+                           check=True, timeout=TIMEOUT, env=env)
+        except subprocess.TimeoutExpired:
+            # ROUND7 U1: stopped by the clock, which is not a failure of what the scenario checks.
+            # Said as a timeout, with the machine's load and how far the run had got.
+            progress = None
+            if os.path.exists(report + ".progress"):
+                with open(report + ".progress") as f:
+                    progress = json.load(f)
+            print(json.dumps({"status": "timeout", "scenario": args.scenario, "limit_seconds": TIMEOUT,
+                              "load_average": [round(v, 1) for v in os.getloadavg()],
+                              "reached": progress or "the harness script had not loaded: Blender was still starting"}, indent=1))
+            return 3
         with open(report) as f:
             result = json.load(f)
+        result.setdefault("timing", {})["seconds_with_startup"] = round(time.monotonic() - started, 1)
     print(json.dumps(result, indent=1))
     return 0 if result.get("status") == "done" else 1
 
