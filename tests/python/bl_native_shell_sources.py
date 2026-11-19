@@ -1358,6 +1358,11 @@ POINTER_READERS_REVIEWED = {
     'NODE_OT_clipboard_paste': "Blender's own Node Editor menu: pastes by the pointer, as on the desktop",
     'NODE_OT_join': "Blender's own Node Editor menu: the frame by the pointer, as on the desktop",
     'NODE_OT_select': "Blender's own Node Editor menu, as on the desktop",
+    # 5.x's own (ROUND7 U1 C0): new pointer readers of upstream's, in Blender's own menus.
+    'NODE_OT_backimage_zoom': "Blender's own Node Editor menu: zooms the backdrop toward the pointer "
+                              "(3788bbfcc72, use_mouse_pos), as on the desktop",
+    'MARKER_OT_select_leftright': "Blender's own NLA menu: reads the pointer only to pass a click on a "
+                                  "marker through (f5919335ac2); from the menu it selects by the frame",
     'SEQUENCER_OT_gap_insert': "Blender's own Sequencer menu: the side from the pointer, as on the desktop",
     'SEQUENCER_OT_gap_remove': "Blender's own Sequencer menu: the side from the pointer, as on the desktop",
     'SEQUENCER_OT_paste': "Blender's own Sequencer menu, as on the desktop",
