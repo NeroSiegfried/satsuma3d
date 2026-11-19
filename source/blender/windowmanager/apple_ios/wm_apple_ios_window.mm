@@ -269,6 +269,26 @@ extern "C" bool wm_apple_ios_window_navigation_drawn(void *window,
   return true;
 }
 
+extern "C" bool wm_apple_ios_window_script_view_tap(void *window, const CGPoint point)
+{
+  return window && [GHOST_ios_window_native(ghost_window(window)) scriptViewTap:point];
+}
+
+extern "C" void wm_apple_ios_window_hold_took_touch(void *window)
+{
+  if (window) {
+    [GHOST_ios_window_native(ghost_window(window)) holdTookTouch];
+  }
+}
+
+extern "C" bool wm_apple_ios_window_script_tool_finger(void *window,
+                                                       const int phase,
+                                                       const CGPoint point)
+{
+  return window && [GHOST_ios_window_native(ghost_window(window)) scriptToolFinger:phase
+                                                                               at:point];
+}
+
 extern "C" bool wm_apple_ios_window_script_touch(void *window, const int phase, const CGPoint point)
 {
   return window && [GHOST_ios_window_native(ghost_window(window)) scriptInterfaceTouch:phase
@@ -330,6 +350,31 @@ extern "C" void wm_apple_ios_new_document(UIViewController *presenter)
 extern "C" void wm_apple_ios_save_document_as(UIViewController *presenter)
 {
   wm_apple_ios_document_save_as(presenter);
+}
+
+extern "C" void wm_apple_ios_share_document_file(UIViewController *presenter,
+                                                 void (^done)(NSURL *url))
+{
+  wm_apple_ios_document_file_now(presenter, done);
+}
+
+extern "C" void wm_apple_ios_restore_opening_version()
+{
+  wm_apple_ios_launcher_restore_opening_version();
+}
+
+extern "C" NSString *wm_apple_ios_document_status()
+{
+  WMIOSBlendDocument *document = (WMIOSBlendDocument *)wm_apple_ios_launcher_document();
+  return [document isKindOfClass:WMIOSBlendDocument.class] ? document.status : nil;
+}
+
+extern "C" void wm_apple_ios_document_status_tapped()
+{
+  WMIOSBlendDocument *document = (WMIOSBlendDocument *)wm_apple_ios_launcher_document();
+  if ([document isKindOfClass:WMIOSBlendDocument.class]) {
+    [document statusTapped];
+  }
 }
 
 extern "C" void wm_apple_ios_document_check(NSString *step, void (^done)(NSString *answer))

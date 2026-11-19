@@ -76,6 +76,11 @@ struct GHOST_IOSTouchAnswer {
   int takes = GHOST_kIOSTakesNone;
   /** The editor and region, for the session log, such as `PROPERTIES WINDOW` or `MENU`. */
   char where[40] = "";
+  /** An operator waits in the window (ROUND6 TOUCH-2). */
+  bool modal = false;
+  /** Over a 3D View, a gizmo's handle is highlighted under Blender's cursor, which is at the point
+   * (ROUND6 TOUCH-1): a finger's drag from here drags it. */
+  bool gizmo = false;
 };
 
 struct GHOST_IOSNativeInterface {
@@ -139,6 +144,9 @@ struct GHOST_IOSNativeInterface {
   /** A line in the session's log, such as input arriving while something is presented above the
    * viewport (ROUND5 9G.1). */
   void (*log)(const char *kind, const char *text) = nullptr;
+  /** A finger landed in a window with \a point_pixels pixels a point: a finger's distances, given in
+   * points, are measured with it (ROUND6 TOUCH-4). */
+  void (*finger_point_pixels)(float point_pixels) = nullptr;
 };
 
 /** Register the native interface, before the app starts, see #GHOST_iosmain. */
@@ -211,6 +219,23 @@ void GHOST_ios_window_hold_modifier(GHOST_WindowIOS *window, GHOST_TKey key, boo
 - (BOOL)scriptInterfaceTouch:(int)phase at:(CGPoint)point;
 /** What Blender says is under \a point (the view's points), for a check script's log. */
 - (NSString *)touchDescriptionAt:(CGPoint)point;
+/**
+ * A check script's finger tap on the view where fingers move it (ROUND6 TOUCH-1): the click
+ * #handleTap: sends, at \a point in the view's points. False when fingers use the tool, where a
+ * tap is the finger's own press, or the gate is closed.
+ */
+- (BOOL)scriptViewTap:(CGPoint)point;
+/**
+ * The shell's hold on the view took the touch for its menu (ROUND6 TOUCH-2): what the finger began
+ * ends without pressing anything more, and its lifting is no click.
+ */
+- (void)holdTookTouch;
+/**
+ * A check script's finger on the tool (ROUND6 TOUCH-2), entering where a finger's touch does when
+ * fingers use the tool: \a phase 0 lands, 1 moves, 2 lifts, at \a point in the view's points; 3
+ * is a second finger landing. False when fingers move the view, or the gate is closed.
+ */
+- (BOOL)scriptToolFinger:(int)phase at:(CGPoint)point;
 @end
 
 UIWindow<GHOST_IOSInputWindow> *GHOST_ios_window_native(GHOST_WindowIOS *window);

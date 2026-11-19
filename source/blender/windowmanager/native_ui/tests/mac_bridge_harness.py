@@ -2038,7 +2038,379 @@ def tick_touch():
     return 0.3
 
 
+# ROUND6 TOUCH (run with `--enable-event-simulate`, which `mac_bridge_check.py` passes for it): what
+# Blender tells a finger landing in a 3D View besides the place. TOUCH-1: with the Move tool, the
+# cursor put on the object's origin lights up the gizmo's handle there, and the answer says so at
+# that point only; in empty space it does not. TOUCH-2: an operator waiting for a click is said.
+TOUCH_WINDOW = getattr(lib, "WM_native_ui_touch_window_query", None)
+if TOUCH_WINDOW is not None:
+    TOUCH_WINDOW.restype = ctypes.c_bool
+    TOUCH_WINDOW.argtypes = [ctypes.POINTER(ctypes.c_int)]
+fingers_state = {}
+ESCAPE_OPS = getattr(lib, "WM_native_ui_escape_cancel_operators", None)
+
+
+def _touch_window():
+    values = (ctypes.c_int * 4)()
+    found = TOUCH_WINDOW(values)
+    return {"found": bool(found), "modal": bool(values[0]), "gizmo": bool(values[1]),
+            "cursor": [values[2], values[3]]}
+
+
+def _simulate(window, kind, value, x, y):
+    window.event_simulate(type=kind, value=value, x=int(x), y=int(y))
+
+
+def tick_fingers():
+    global step
+    try:
+        pump()
+        step += 1
+        problems = report.setdefault("problems", [])
+        if TOUCH_WINDOW is None:
+            problems.append("this build has no WM_native_ui_touch_window_query")
+            finish("error")
+            return None
+        window, area, region = _view3d()
+        if step == 1:
+            lib.WM_native_ui_test_install_hooks()
+            subs["toolbar"] = subscribe("toolbar")
+            cube = bpy.data.objects["Cube"]
+            bpy.context.view_layer.objects.active = cube
+            cube.select_set(True)
+            with bpy.context.temp_override(window=window, area=area, region=region):
+                bpy.ops.wm.tool_set_by_id(name="builtin.move")
+            return 0.5
+        if step == 2:
+            from bpy_extras import view3d_utils
+            rv3d = area.spaces[0].region_3d
+            origin = view3d_utils.location_3d_to_region_2d(region, rv3d, bpy.data.objects["Cube"].location)
+            fingers_state["origin"] = (region.x + origin.x, region.y + origin.y)
+            _simulate(window, 'MOUSEMOVE', 'NOTHING', *fingers_state["origin"])
+            return 0.6
+        if step == 3:
+            answer = _touch_window()
+            report["on the handle"] = answer
+            if not answer["gizmo"]:
+                problems.append("TOUCH-1: the cursor on the Move gizmo's centre lights no handle in the answer")
+            if answer["modal"]:
+                problems.append("TOUCH-2: an operator is said to wait before any runs")
+            _simulate(window, 'MOUSEMOVE', 'NOTHING', region.x + 12, region.y + 12)
+            return 0.6
+        if step == 4:
+            answer = _touch_window()
+            report["empty space"] = answer
+            if answer["gizmo"]:
+                problems.append("TOUCH-1: empty space is said to be a gizmo's handle")
+            with bpy.context.temp_override(window=window, area=area, region=region):
+                report["translate"] = list(bpy.ops.transform.translate('INVOKE_DEFAULT'))
+            return 0.6
+        if step == 5:
+            answer = _touch_window()
+            report["waiting move"] = answer
+            if not answer["modal"]:
+                problems.append("TOUCH-2: a waiting Move is not said")
+            _simulate(window, 'ESC', 'PRESS', region.x + 12, region.y + 12)
+            _simulate(window, 'ESC', 'RELEASE', region.x + 12, region.y + 12)
+            return 0.6
+        if step == 6:
+            answer = _touch_window()
+            report["after Escape"] = answer
+            if answer["modal"]:
+                problems.append("TOUCH-2: Move is said to wait after Escape ended it")
+            # TOUCH-2's class: every operator whose modal key map cancels on Escape and answers the
+            # left button. Each that starts here from a timer, in the mode its name suggests, must be
+            # said to wait as it runs (the window then withdraws a press without Escape), and end.
+            ESCAPE_OPS.restype = ctypes.c_void_p
+            pointer = ESCAPE_OPS()
+            text = ctypes.string_at(pointer).decode()
+            lib.free(ctypes.c_void_p(pointer))
+            members = [line.split("|") for line in text.splitlines() if line]
+            report["escape class"] = len(members)
+            names = {idname for idname, _keymap in members}
+            for needed in ("MESH_OT_knife_tool", "TRANSFORM_OT_translate"):
+                if needed not in names:
+                    problems.append("TOUCH-2: %s is missing from the Escape class" % needed)
+            fingers_state["queue"] = sorted(names)
+            fingers_state["started"], fingers_state["not started"] = [], {}
+            return 0.3
+        queue = fingers_state.get("queue")
+        if queue is None:
+            return 0.3
+        current = fingers_state.get("current")
+        if current:
+            answer = _touch_window()
+            if not answer["modal"]:
+                problems.append("TOUCH-2: %s runs and is not said to wait" % current)
+            _simulate(window, 'ESC', 'PRESS', region.x + 12, region.y + 12)
+            _simulate(window, 'ESC', 'RELEASE', region.x + 12, region.y + 12)
+            fingers_state["current"] = None
+            fingers_state["ending"] = current
+            return 0.4
+        ending = fingers_state.pop("ending", None)
+        if ending and _touch_window()["modal"]:
+            # Not every member ends on Escape alone (a confirm step, a popup): ended by the harness.
+            fingers_state["not started"].setdefault("still running after Escape", []).append(ending)
+            _simulate(window, 'RIGHTMOUSE', 'PRESS', region.x + 12, region.y + 12)
+            _simulate(window, 'RIGHTMOUSE', 'RELEASE', region.x + 12, region.y + 12)
+            return 0.4
+        while queue:
+            idname = queue.pop(0)
+            module, name = idname.split("_OT_")
+            operator = getattr(getattr(bpy.ops, module.lower()), name)
+            mode = 'OBJECT'
+            if module in ("MESH",):
+                mode = 'EDIT'
+            elif module in ("SCULPT", "PAINT"):
+                mode = 'SCULPT'
+            if bpy.context.object and bpy.context.object.mode != mode:
+                bpy.ops.object.mode_set(mode=mode)
+            with bpy.context.temp_override(window=window, area=area, region=region):
+                if not operator.poll():
+                    fingers_state["not started"].setdefault("poll fails here", []).append(idname)
+                    continue
+                try:
+                    result = operator('INVOKE_DEFAULT')
+                except Exception as error:
+                    fingers_state["not started"].setdefault("refused", []).append("%s: %s" % (idname, str(error).splitlines()[0][:80]))
+                    continue
+            if 'RUNNING_MODAL' in result:
+                fingers_state["started"].append(idname)
+                fingers_state["current"] = idname
+                return 0.4
+            fingers_state["not started"].setdefault("did not wait", []).append(idname)
+        if bpy.context.object and bpy.context.object.mode != 'OBJECT':
+            bpy.ops.object.mode_set(mode='OBJECT')
+        report["escape class started"] = fingers_state["started"]
+        report["escape class not started"] = fingers_state["not started"]
+        if len(fingers_state["started"]) < 3:
+            problems.append("TOUCH-2: fewer than three of the Escape class started; the sweep proves little")
+        finish("done" if not problems else "error")
+        return None
+    except Exception:
+        report["error"] = traceback.format_exc()
+        finish("error")
+        return None
+    return 0.3
+
+
+# ROUND6 TOUCH-3 (C2, A12): undo and redo while an operation waits. The two-finger tap reached the
+# key map, where a waiting move passed it to `ed.undo`; the gate is now one, the shell's: Undo and
+# Redo (buttons, taps, the palette) are refused with a word while a modal operator exists, and run
+# when none does. For each of a set of operations that wait, `ED_OT_undo` through the operators view
+# (as the shell sends it, before the operation ends) must leave the undo stack where it was; the
+# old way in, the TOUCH_TWO_FINGER_TAP event, must not move it either.
+UNDO_CASES = [("OBJECT", "transform.translate"), ("OBJECT", "transform.rotate"), ("OBJECT", "transform.resize"),
+              ("EDIT", "mesh.knife_tool"), ("EDIT", "transform.translate"), ("EDIT", "mesh.bevel"),
+              ("OBJECT", "view3d.walk")]
+undo_state = {}
+
+
+def _menu_state():
+    top = tree(subs["toolbar"]) or {}
+    node = next((n for n in top.get("children", []) if n["key"] == "menu_state"), {})
+    return node.get("value")
+
+
+def _undo_behind():
+    """What an undo would change, read after the operation ended: the undo stack's place (the
+    toolbar's `menu_state`) and the cube's x, which the harness moved by one as the step behind."""
+    return (_menu_state(), round(bpy.data.objects["Cube"].location.x, 4))
+
+
+def tick_undo():
+    global step
+    try:
+        pump()
+        step += 1
+        problems = report.setdefault("problems", [])
+        window, area, region = _view3d()
+        if step == 1:
+            lib.WM_native_ui_test_install_hooks()
+            subs["toolbar"] = subscribe("toolbar")
+            subs["operators"] = subscribe("operators")
+            cube = bpy.data.objects["Cube"]
+            bpy.context.view_layer.objects.active = cube
+            cube.select_set(True)
+            # A step to undo to.
+            cube.location.x += 1.0
+            bpy.ops.ed.undo_push(message="harness move")
+            undo_state["cases"] = list(UNDO_CASES)
+            undo_state["results"] = {}
+            return 0.5
+        phase = undo_state.get("phase", "start")
+        if phase == "start" and "steps_before" in undo_state:
+            # After the operation ended: had undo run, the undo stack has fewer steps behind it now.
+            behind = _undo_behind()
+            entry = undo_state["results"][undo_state["current"]]
+            entry["undone after it ended"] = behind[1] != undo_state.pop("steps_before")[1]
+            if entry["undone after it ended"]:
+                problems.append("%s: an Undo sent while it waited ran after it ended" % undo_state["current"])
+        if phase == "start":
+            if not undo_state["cases"]:
+                if "control" not in undo_state:
+                    # With nothing waiting, Undo runs: the harness's move by one is taken back.
+                    if bpy.context.object.mode != 'OBJECT':
+                        bpy.ops.object.mode_set(mode='OBJECT')
+                    undo_state["control"] = 600
+                    undo_state["x before control"] = round(bpy.data.objects["Cube"].location.x, 4)
+                    invoke(subs["operators"], "ED_OT_undo", 600)
+                    return 0.8
+                undo_state["control waits"] = undo_state.get("control waits", 0) + 1
+                if 600 not in acks and undo_state["control waits"] < 4:
+                    return 0.4
+                report["control: undo with nothing waiting"] = {
+                    "answer": acks.get(600), "cube x": [undo_state["x before control"],
+                                                        round(bpy.data.objects["Cube"].location.x, 4)]}
+                if acks.get(600) != "ok":
+                    problems.append("Undo with nothing waiting did not run (%s)" % acks.get(600))
+                report["results"] = undo_state["results"]
+                if len(undo_state["results"]) < 4:
+                    problems.append("fewer than four operations started")
+                finish("done" if not problems else "error")
+                return None
+            mode, name = undo_state["cases"].pop(0)
+            if bpy.context.object.mode != mode:
+                bpy.ops.object.mode_set(mode=mode)
+            module, op = name.split(".")
+            with bpy.context.temp_override(window=window, area=area, region=region):
+                result = getattr(getattr(bpy.ops, module), op)('INVOKE_DEFAULT')
+            if 'RUNNING_MODAL' not in result:
+                undo_state["results"][mode + " " + name] = "did not wait: %s" % sorted(result)
+                return 0.3
+            undo_state.update(current=mode + " " + name, phase="tap")
+            return 0.5
+        if phase == "tap":
+            undo_state["before"] = _menu_state()
+            undo_state["steps_before"] = _undo_behind()
+            # The old way in: the window's two-finger tap event.
+            _simulate(window, 'TOUCH_TWO_FINGER_TAP', 'PRESS', region.x + 40, region.y + 40)
+            # The shell's way: Undo, as the button and now the taps send it.
+            invoke(subs["operators"], "ED_OT_undo", 500 + step)
+            undo_state.update(command=500 + step, phase="check")
+            return 0.6
+        if phase == "check":
+            if undo_state["command"] not in acks and not undo_state.get("waited"):
+                # The answer comes with the next update.
+                undo_state["waited"] = True
+                return 0.4
+            undo_state["waited"] = False
+            after = _menu_state()
+            entry = {"stack moved": after != undo_state["before"], "answer": acks.get(undo_state["command"])}
+            undo_state["results"][undo_state["current"]] = entry
+            if entry["stack moved"]:
+                problems.append("%s: undo ran while it waited" % undo_state["current"])
+            if not entry["answer"] or "Finish or cancel" not in entry["answer"]:
+                problems.append("%s: Undo was not refused with a word (%s)" % (undo_state["current"], entry["answer"]))
+            _simulate(window, 'ESC', 'PRESS', region.x + 12, region.y + 12)
+            _simulate(window, 'ESC', 'RELEASE', region.x + 12, region.y + 12)
+            undo_state["phase"] = "start"
+            return 0.6
+    except Exception:
+        report["error"] = traceback.format_exc()
+        finish("error")
+        return None
+    return 0.3
+
+
+# ROUND6 TOUCH-4 (A13, E2, H11): a finger's tolerances are a finger's. The bridge no longer
+# overwrites the person's thresholds and tooltips on a layout pass; and a finger (simulated events
+# marked as one, 2 pixels a point) that taps twice 4 pixels apart over two stacked objects picks the
+# one behind on the second tap, as "click again in the same place" does on the desktop, while a
+# mouse with a motion threshold of 0 (what the bridge used to force) picks the front one again.
+SIMULATE_FINGER = getattr(lib, "WM_native_ui_test_simulate_finger", None)
+if SIMULATE_FINGER is not None:
+    SIMULATE_FINGER.argtypes = [ctypes.c_float]
+tolerance_state = {}
+
+
+def _tap(window, x, y):
+    _simulate(window, 'MOUSEMOVE', 'NOTHING', x, y)
+    _simulate(window, 'LEFTMOUSE', 'PRESS', x, y)
+    _simulate(window, 'LEFTMOUSE', 'RELEASE', x, y)
+
+
+def tick_tolerance():
+    global step
+    try:
+        pump()
+        step += 1
+        problems = report.setdefault("problems", [])
+        if SIMULATE_FINGER is None:
+            problems.append("this build has no WM_native_ui_test_simulate_finger")
+            finish("error")
+            return None
+        window, area, region = _view3d()
+        prefs = bpy.context.preferences
+        wanted = {"drag_threshold_mouse": 7, "drag_threshold_tablet": 11, "drag_threshold": 4, "move_threshold": 5}
+        if step == 1:
+            lib.WM_native_ui_test_install_hooks()
+            subs["toolbar"] = subscribe("toolbar")
+            for key, value in wanted.items():
+                setattr(prefs.inputs, key, value)
+            prefs.view.show_tooltips = True
+            # Two objects under one point: the cube and a smaller one inside it.
+            bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0.0, 0.0, 0.0))
+            bpy.context.active_object.name = "Inner"
+            return 1.0
+        if step == 2:
+            # Layout passes have run: the person's values stand.
+            now = {key: getattr(prefs.inputs, key) for key in wanted}
+            report["preferences after layout"] = dict(now, show_tooltips=prefs.view.show_tooltips)
+            if now != wanted or not prefs.view.show_tooltips:
+                problems.append("TOUCH-4: the bridge changed the person's thresholds or tooltips: %s" % now)
+            from bpy_extras import view3d_utils
+            rv3d = area.spaces[0].region_3d
+            centre = view3d_utils.location_3d_to_region_2d(region, rv3d, (0.0, 0.0, 0.0))
+            tolerance_state["point"] = (region.x + centre.x, region.y + centre.y)
+            bpy.ops.object.select_all(action='DESELECT')
+            # The mouse first, as the bridge left it: "the same place" was the same pixel.
+            prefs.inputs.move_threshold = 0
+            x, y = tolerance_state["point"]
+            _tap(window, x, y)
+            return 0.5
+        if step == 3:
+            tolerance_state["mouse first"] = bpy.context.view_layer.objects.active.name
+            x, y = tolerance_state["point"]
+            _tap(window, x + 4, y)
+            return 0.5
+        if step == 4:
+            report["mouse, move threshold 0, two clicks 4 px apart"] = [
+                tolerance_state["mouse first"], bpy.context.view_layer.objects.active.name]
+            prefs.inputs.move_threshold = wanted["move_threshold"]
+            bpy.ops.object.select_all(action='DESELECT')
+            SIMULATE_FINGER(2.0)
+            x, y = tolerance_state["point"]
+            # Away first, so the finger's first tap is a fresh place.
+            _tap(window, x + 200, y + 200)
+            return 0.5
+        if step == 5:
+            x, y = tolerance_state["point"]
+            _tap(window, x, y)
+            return 0.5
+        if step == 6:
+            tolerance_state["finger first"] = bpy.context.view_layer.objects.active.name
+            x, y = tolerance_state["point"]
+            _tap(window, x + 4, y)
+            return 0.5
+        if step == 7:
+            first, second = tolerance_state["finger first"], bpy.context.view_layer.objects.active.name
+            report["finger, two taps 4 px apart"] = [first, second]
+            if first == second:
+                problems.append("TOUCH-4: a finger's second tap 4 px away did not pick what is behind")
+            SIMULATE_FINGER(0.0)
+            finish("done" if not problems else "error")
+            return None
+    except Exception:
+        report["error"] = traceback.format_exc()
+        finish("error")
+        return None
+    return 0.3
+
+
 bpy.app.timers.register({"touch": tick_touch, "material": tick_material, "insets": tick_insets, "tabs": tick_tabs, "precision": tick_precision, "reveal": tick_reveal, "knife": tick_knife, "menus": tick_menus, "mirror": tick_mirror,
                          "extensions": tick_extensions, "keys": tick_keys,
-                         "numinput": tick_numinput, "render": tick_render}.get(SCENARIO, tick_actions),
+                         "numinput": tick_numinput, "render": tick_render,
+                         "fingers": tick_fingers, "undo": tick_undo,
+                         "tolerance": tick_tolerance}.get(SCENARIO, tick_actions),
                         first_interval=1.0)

@@ -100,6 +100,21 @@ static void ios_view_roll(float angle)
   }
 }
 
+/**
+ * An Apple Pencil touched, hovered or was squeezed (ROUND6 TOUCH-1, decision R6-1): the interface
+ * hears of it once a launch, as `GHOSTIOSPencilSeen`, and until someone chose, fingers then move
+ * the view (`SettingsSheet.swift`).
+ */
+static void ios_pencil_seen()
+{
+  static bool posted = false;
+  if (posted) {
+    return;
+  }
+  posted = true;
+  [NSNotificationCenter.defaultCenter postNotificationName:@"GHOSTIOSPencilSeen" object:nil];
+}
+
 static bool ios_finger_tweak_active()
 {
   const GHOST_IOSNativeInterface *native = GHOST_ios_native_interface();
@@ -289,6 +304,7 @@ UIWindow *document_window = nil;
 {
   [self releaseKeys];
   [self releasePointerButtons];
+  [self endViewGizmoDrag:YES];
 #if !defined(APPLE_TARGET_VISIONOS)
   [window->getView() removeInteraction:pointer_interaction];
 #endif
@@ -329,6 +345,7 @@ UIWindow *document_window = nil;
 
 - (void)setFingerToolEnabled:(BOOL)enabled
 {
+  [self endViewGizmoDrag:YES];
   [self cancelPencilStroke];
   [self cancelFingerTweakTouches];
   [self stopOrbitMomentum];
@@ -357,6 +374,17 @@ UIWindow *document_window = nil;
   toolbar = nil;
   last_tap_with_pencil = false;
   finger_tool_enabled = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone;
+  view_finger_hovered = false;
+  view_gizmo_drag = false;
+  pointer_finger = false;
+  finger_pending = false;
+  finger_scripted = false;
+  finger_landed_modal = false;
+  finger_drag_owned = false;
+  pencil_touch_is_pencil = false;
+  pencil_lifted_at = 0.0;
+  [palm_touches release];
+  palm_touches = [[NSMutableSet alloc] init];
   [finger_tweak_touches release];
   finger_tweak_touches = [[NSMutableSet alloc] init];
   finger_tweak_held = false;
@@ -485,24 +513,6 @@ UIWindow *document_window = nil;
   rotation_gesture_recognizer.allowedTouchTypes = @[ @(UITouchTypeDirect) ];
   [window->getView() addGestureRecognizer:rotation_gesture_recognizer];
 
-#if !defined(APPLE_TARGET_VISIONOS)
-  /* Edge swipe: visionOS windows have no screen edges. */
-  edge_swipe_left = [[UIScreenEdgePanGestureRecognizer alloc]
-      initWithTarget:self
-              action:@selector(handleEdgeSwipe:)];
-  edge_swipe_left.edges = UIRectEdgeLeft;
-  edge_swipe_left.delegate = self;
-  edge_swipe_left.allowedTouchTypes = @[ @(UITouchTypeDirect) ];
-  [window->getView() addGestureRecognizer:edge_swipe_left];
-
-  edge_swipe_right = [[UIScreenEdgePanGestureRecognizer alloc]
-      initWithTarget:self
-              action:@selector(handleEdgeSwipe:)];
-  edge_swipe_right.edges = UIRectEdgeRight;
-  edge_swipe_right.delegate = self;
-  edge_swipe_right.allowedTouchTypes = @[ @(UITouchTypeDirect) ];
-  [window->getView() addGestureRecognizer:edge_swipe_right];
-#endif
 
   /* Apple Pencil hover recognizer. */
   hover_gesture_recognizer = [[GHOSTUIHoverGestureRecognizer alloc]
@@ -705,6 +715,10 @@ UIWindow *document_window = nil;
   if (touch == navigation_button_touch) {
     return NO;
   }
+  /* The palm under a Pencil takes no part (ROUND6 TOUCH-2). */
+  if ([palm_touches containsObject:touch]) {
+    return NO;
+  }
   /* A finger on Blender's interface is told apart by the window (ROUND5 13B): no one-finger
    * navigation or tap takes it, nor any finger of a gesture that began there. Two-finger
    * recognizers do, and scroll there as a trackpad's two fingers do. */
@@ -732,9 +746,6 @@ UIWindow *document_window = nil;
       gestureRecognizer == pan2f_gesture_recognizer ||
       gestureRecognizer == zoom_gesture_recognizer ||
       gestureRecognizer == rotation_gesture_recognizer ||
-#if !defined(APPLE_TARGET_VISIONOS)
-      gestureRecognizer == edge_swipe_left || gestureRecognizer == edge_swipe_right ||
-#endif
       gestureRecognizer == hover_gesture_recognizer)
   {
     return [self touchBeganInBlenderViewport:touch];
@@ -888,11 +899,189 @@ static float pencil_pressure(const CGFloat force, const CGFloat maximum)
     pencil_gizmo_orbit = false;
     [self navigationGizmoDrag:3 at:CGPointZero translation:CGPointZero velocity:CGPointZero];
   }
+  if (pencil_touch_is_pencil) {
+    pencil_lifted_at = CACurrentMediaTime();
+  }
   pencil_button_active = false;
   pencil_navigation_pending = false;
   current_pencil_touch = nil;
+  pencil_touch_is_pencil = false;
+  finger_pending = false;
+  finger_scripted = false;
+  finger_drag_owned = false;
   tablet_data = GHOST_TABLET_DATA_NONE;
 }
+
+/* -------------------------------------------------------------------- */
+/** \name A finger on the tool (ROUND6 TOUCH-2)
+ *
+ * With Pencil and Fingers a finger is the tool, but nothing is pressed until the touch is told
+ * apart, as on Blender's interface (ROUND5 13B.1): moved past the slop, it is the press where it
+ * began and then the moves; lifted inside it, a click there; a second finger first, nothing at all:
+ * it is navigation. A second finger after the press undoes with Escape only a drag of the tool's
+ * own (no operator was waiting as the finger landed): an operation that lives across touches, as
+ * the knife's cut, a polyline or a waiting move, keeps what it has and only the press is withdrawn.
+ * \{ */
+
+/** How far a finger on the tool moves before it is a drag, in the view's points. */
+static constexpr CGFloat ios_finger_slop = 10.0;
+/** How long after a Pencil lifts a finger landing is still taken for the palm. */
+static constexpr CFTimeInterval ios_palm_seconds = 0.5;
+
+/** A finger's tablet data: no tablet, marked as a finger with the window's pixels a point
+ * (ROUND6 TOUCH-4). */
+- (GHOST_TabletData)fingerTabletData
+{
+  GHOST_TabletData data = GHOST_TABLET_DATA_NONE;
+  data.Active = GHOST_kTabletModeFinger;
+  data.PointPixels = window ? window->getWindowScaleFactor() : 1.0f;
+  return data;
+}
+
+- (void)fingerToolBegan:(CGPoint)location
+{
+  finger_pending = true;
+  finger_start = location;
+  finger_landed_modal = [self touchAnswerAt:location].modal;
+  finger_drag_owned = false;
+  pencil_button_active = false;
+  tablet_data = [self fingerTabletData];
+}
+
+/** The finger is a drag: the press where it began. */
+- (void)fingerToolPress
+{
+  finger_pending = false;
+  pencil_button_active = true;
+  finger_drag_owned = !finger_landed_modal;
+  tablet_data = [self fingerTabletData];
+  CGPoint start = window->scalePointToWindow(finger_start);
+  UserInputEvent down(&start, nullptr, nullptr, true);
+  down.add_event(UserInputEvent::EventTypes::CURSOR_MOVE);
+  down.add_event(UserInputEvent::EventTypes::LEFT_BUTTON_DOWN);
+  [self generateUserInputEvents:down];
+}
+
+/** The finger moved through \a samples (the view's points, the last the newest). */
+- (void)fingerToolMoved:(NSArray<NSValue *> *)samples
+{
+  if (finger_pending) {
+    const CGPoint point = samples.lastObject.CGPointValue;
+    if (hypot(point.x - finger_start.x, point.y - finger_start.y) <= ios_finger_slop) {
+      return;
+    }
+    [self fingerToolPress];
+  }
+  if (!pencil_button_active) {
+    return;
+  }
+  for (NSValue *sample in samples) {
+    CGPoint point = sample.CGPointValue;
+    point = window->scalePointToWindow(point);
+    UserInputEvent move(&point, nullptr, nullptr, true);
+    move.add_event(UserInputEvent::EventTypes::CURSOR_MOVE);
+    [self generateUserInputEvents:move];
+  }
+}
+
+/** The finger lifted at \a location: a click where it began if it never moved, else the release. */
+- (void)fingerToolEnded:(CGPoint)location
+{
+  if (finger_pending) {
+    CGPoint start = window->scalePointToWindow(finger_start);
+    UserInputEvent click(&start, nullptr, nullptr, true);
+    click.add_event(UserInputEvent::EventTypes::CURSOR_MOVE);
+    click.add_event(UserInputEvent::EventTypes::LEFT_BUTTON_DOWN);
+    click.add_event(UserInputEvent::EventTypes::LEFT_BUTTON_UP);
+    [self generateUserInputEvents:click];
+  }
+  else if (pencil_button_active) {
+    CGPoint point = window->scalePointToWindow(location);
+    UserInputEvent up(&point, nullptr, nullptr, true);
+    up.add_event(UserInputEvent::EventTypes::CURSOR_MOVE);
+    up.add_event(UserInputEvent::EventTypes::LEFT_BUTTON_UP);
+    [self generateUserInputEvents:up];
+  }
+  pencil_button_active = false;
+  finger_pending = false;
+  finger_scripted = false;
+  finger_drag_owned = false;
+  current_pencil_touch = nil;
+  tablet_data = GHOST_TABLET_DATA_NONE;
+}
+
+/** A second finger landed while one was on the tool: the gesture is navigation. */
+- (void)fingerToolSecondFinger
+{
+  if (finger_pending) {
+    /* Nothing was sent: nothing to take back. */
+    finger_pending = false;
+    finger_scripted = false;
+    current_pencil_touch = nil;
+    return;
+  }
+  if (!pencil_button_active) {
+    return;
+  }
+  if (finger_drag_owned) {
+    /* A drag of the tool's own, such as a box being drawn: abandoned, as Escape abandons it. */
+    [self cancelPencilStroke];
+    return;
+  }
+  /* An operation that was waiting keeps what it has: only the press is withdrawn. */
+  UserInputEvent up(nullptr, nullptr, nullptr, true);
+  up.add_event(UserInputEvent::EventTypes::LEFT_BUTTON_UP);
+  [self generateUserInputEvents:up];
+  pencil_button_active = false;
+  finger_scripted = false;
+  finger_drag_owned = false;
+  current_pencil_touch = nil;
+  tablet_data = GHOST_TABLET_DATA_NONE;
+}
+
+/** The shell's hold took the touch for its menu: what the finger began ends, pressing nothing
+ * more (no click when it lifts), and a tap under way is not one. */
+- (void)holdTookTouch
+{
+  [self cancelPencilStroke];
+  view_finger_hovered = false;
+  tap_gesture_recognizer.enabled = NO;
+  tap_gesture_recognizer.enabled = YES;
+}
+
+- (BOOL)scriptToolFinger:(int)phase at:(CGPoint)point
+{
+  if (!window || !finger_tool_enabled || [self blockedReason] != nil) {
+    return NO;
+  }
+  switch (phase) {
+    case 0:
+      [self cancelPencilStroke];
+      finger_scripted = true;
+      [self fingerToolBegan:point];
+      return YES;
+    case 1:
+      if (!finger_scripted) {
+        return NO;
+      }
+      [self fingerToolMoved:@[ [NSValue valueWithCGPoint:point] ]];
+      return YES;
+    case 2:
+      if (!finger_scripted) {
+        return NO;
+      }
+      [self fingerToolEnded:point];
+      return YES;
+    default:
+      if (!finger_scripted) {
+        return NO;
+      }
+      [self fingerToolSecondFinger];
+      return YES;
+  }
+}
+
+/** \} */
 
 /**
  * With the Tweak tool, a finger landing in the viewport moves the object under it, see
@@ -1013,18 +1202,28 @@ static float pencil_pressure(const CGFloat force, const CGFloat maximum)
     }
   }
   if (event.type == UIEventTypeTouches) {
+    /* The palm (ROUND6 TOUCH-2): a finger landing while the Pencil is down, or just after it
+     * lifted, is kept from the tool, the interface and navigation alike. */
+    const bool pencil_down = current_pencil_touch != nil && pencil_touch_is_pencil;
+    for (UITouch *touch in event.allTouches) {
+      if (touch.type == UITouchTypeDirect && touch.phase == UITouchPhaseBegan &&
+          (pencil_down || CACurrentMediaTime() - pencil_lifted_at < ios_palm_seconds))
+      {
+        [palm_touches addObject:touch];
+      }
+    }
     NSUInteger fingers = 0;
     for (UITouch *touch in event.allTouches) {
       if (touch.type == UITouchTypeDirect && touch.phase != UITouchPhaseEnded &&
           touch.phase != UITouchPhaseCancelled && touch != navigation_button_touch &&
-          [self touchBeganInBlenderViewport:touch])
+          ![palm_touches containsObject:touch] && [self touchBeganInBlenderViewport:touch])
       {
         fingers++;
       }
     }
-    /* Hand the sequence to two-finger navigation without committing a partial tool drag. */
-    if (fingers > 1 && current_pencil_touch.type == UITouchTypeDirect) {
-      [self cancelPencilStroke];
+    /* Hand the sequence to two-finger navigation without throwing work away (ROUND6 TOUCH-2). */
+    if (fingers > 1 && current_pencil_touch != nil && !pencil_touch_is_pencil) {
+      [self fingerToolSecondFinger];
     }
     const bool finger_tweak = finger_tool_enabled && ios_finger_tweak_active();
     [self updateFingerTweakHeld:event];
@@ -1044,7 +1243,25 @@ static float pencil_pressure(const CGFloat force, const CGFloat maximum)
       }
     }
     for (UITouch *touch in event.allTouches) {
+      /* What this touch sends Blender is a finger's, or not (ROUND6 TOUCH-4). */
+      pointer_finger = touch.type == UITouchTypeDirect;
+      if (pointer_finger && touch.phase == UITouchPhaseBegan) {
+        if (const GHOST_IOSNativeInterface *native = GHOST_ios_native_interface();
+            native && native->finger_point_pixels)
+        {
+          native->finger_point_pixels(window->getWindowScaleFactor());
+        }
+      }
+      if ([palm_touches containsObject:touch]) {
+        if (touch.phase == UITouchPhaseEnded || touch.phase == UITouchPhaseCancelled) {
+          [palm_touches removeObject:touch];
+        }
+        continue;
+      }
       ios_pencil_roll(touch);
+      if (touch.type == UITouchTypePencil) {
+        ios_pencil_seen();
+      }
       if (touch.phase == UITouchPhaseBegan) {
         ios_pencil_hover(false, 0, 0);
         [self stopOrbitMomentum];
@@ -1077,6 +1294,10 @@ static float pencil_pressure(const CGFloat force, const CGFloat maximum)
       {
         continue;
       }
+      if (touch.type == UITouchTypeDirect && !finger_tool_enabled && touch.phase == UITouchPhaseBegan)
+      {
+        [self viewFingerLanded:touch fingers:fingers];
+      }
       if (touch.type != UITouchTypePencil &&
           !(finger_tool_enabled && touch.type == UITouchTypeDirect && fingers <= 1))
       {
@@ -1089,6 +1310,36 @@ static float pencil_pressure(const CGFloat force, const CGFloat maximum)
         continue;
       }
 
+      /* A finger on the tool is told apart before it presses (ROUND6 TOUCH-2). */
+      if (touch.type == UITouchTypeDirect) {
+        if (touch.phase == UITouchPhaseBegan) {
+          if (touch != current_pencil_touch && [self touchBeganInBlenderViewport:touch]) {
+            [self cancelPencilStroke];
+            ios_navigation_hover(false);
+            current_pencil_touch = touch;
+            pencil_touch_is_pencil = false;
+            [self fingerToolBegan:[touch preciseLocationInView:window->getView()]];
+          }
+        }
+        else if (touch == current_pencil_touch) {
+          if (touch.phase == UITouchPhaseMoved) {
+            NSMutableArray<NSValue *> *samples = [NSMutableArray array];
+            NSArray<UITouch *> *coalesced = [event coalescedTouchesForTouch:touch];
+            for (UITouch *sample in coalesced.count ? coalesced : @[ touch ]) {
+              [samples addObject:[NSValue valueWithCGPoint:[sample preciseLocationInView:window->getView()]]];
+            }
+            [self fingerToolMoved:samples];
+          }
+          else if (touch.phase == UITouchPhaseEnded) {
+            [self fingerToolEnded:[touch preciseLocationInView:window->getView()]];
+          }
+          else if (touch.phase == UITouchPhaseCancelled) {
+            [self cancelPencilStroke];
+          }
+        }
+        continue;
+      }
+
       switch (touch.phase) {
         case UITouchPhaseBegan:
           if (touch == current_pencil_touch || ![self touchBeganInBlenderViewport:touch]) {
@@ -1097,6 +1348,7 @@ static float pencil_pressure(const CGFloat force, const CGFloat maximum)
           [self cancelPencilStroke];
           ios_navigation_hover(false);
           current_pencil_touch = touch;
+          pencil_touch_is_pencil = true;
           /* Only the navigation hotspot waits to distinguish a tap from a hold.
            * Viewport tools still receive Pencil-down immediately. */
           pencil_navigation_pending = [touch.view.accessibilityIdentifier
@@ -1178,6 +1430,8 @@ static float pencil_pressure(const CGFloat force, const CGFloat maximum)
                                            CGPointZero)];
             pencil_navigation_pending = false;
             current_pencil_touch = nil;
+            pencil_touch_is_pencil = false;
+            pencil_lifted_at = CACurrentMediaTime();
             tablet_data = GHOST_TABLET_DATA_NONE;
             break;
           }
@@ -1192,6 +1446,8 @@ static float pencil_pressure(const CGFloat force, const CGFloat maximum)
             pencil_button_active = false;
             pencil_navigation_pending = false;
             current_pencil_touch = nil;
+            pencil_touch_is_pencil = false;
+            pencil_lifted_at = CACurrentMediaTime();
             tablet_data = GHOST_TABLET_DATA_NONE;
           }
           break;
@@ -1204,6 +1460,7 @@ static float pencil_pressure(const CGFloat force, const CGFloat maximum)
           break;
       }
     }
+    pointer_finger = false;
   }
   [super sendEvent:event];
 }
@@ -1600,7 +1857,7 @@ static NSString *ios_event_kind(UIEvent *event)
 
 - (void)sendPointerMove:(CGPoint)location
 {
-  tablet_data = GHOST_TABLET_DATA_NONE;
+  tablet_data = pointer_finger ? [self fingerTabletData] : GHOST_TABLET_DATA_NONE;
   CGPoint point = window->scalePointToWindow(location);
   UserInputEvent event_info(&point, nullptr, nullptr, false);
   event_info.add_event(UserInputEvent::EventTypes::CURSOR_MOVE);
@@ -1664,7 +1921,9 @@ static GHOST_TButton pointer_button(int index)
                                                               GHOST_kEventButtonUp,
                                                           window,
                                                           pointer_button(index),
-                                                          GHOST_TABLET_DATA_NONE));
+                                                          pointer_finger ?
+                                                              [self fingerTabletData] :
+                                                              GHOST_TABLET_DATA_NONE));
   }
   pointer_buttons = buttons;
 }
@@ -2010,6 +2269,14 @@ enum {
 {
   UNUSED_VARS(timer);
   [self stopInterfaceHoldTimer];
+  /* A finger's hold (ROUND6 TOUCH-4). */
+  pointer_finger = true;
+  [self interfaceHoldPress];
+  pointer_finger = false;
+}
+
+- (void)interfaceHoldPress
+{
   if ((interface_touch == nil && !interface_scripted) || interface_state != IOS_INTERFACE_PENDING) {
     return;
   }
@@ -2210,6 +2477,14 @@ enum {
  * is not interface (at landing), or the gate is closed.
  */
 - (BOOL)scriptInterfaceTouch:(int)phase at:(CGPoint)point
+{
+  pointer_finger = true;
+  const BOOL taken = [self scriptInterfaceTouchFinger:phase at:point];
+  pointer_finger = false;
+  return taken;
+}
+
+- (BOOL)scriptInterfaceTouchFinger:(int)phase at:(CGPoint)point
 {
   const CFTimeInterval now = CACurrentMediaTime();
   if (phase == 0) {
@@ -2526,22 +2801,143 @@ static UIBezierPath *pointer_move()
   tablet_data = GHOST_TABLET_DATA_NONE;
 }
 
+/**
+ * A finger's tap when fingers move the view (Pencil Only): a click where it landed, whatever the
+ * touch setting (ROUND6 TOUCH-1, decision R6-1). It selects, places, and answers an operation that
+ * waits for a click. With the tool on fingers the tap is the finger's own press and release, see
+ * #sendEvent:, and this recognizer takes no touch.
+ */
 - (void)handleTap:(GHOSTUITapGestureRecognizer *)sender
 {
-  if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone &&
-      !finger_tool_enabled && sender.state == UIGestureRecognizerStateEnded)
-  {
-    CGPoint point = [sender getScaledTouchPoint:window];
-    tablet_data = GHOST_TABLET_DATA_NONE;
-    UserInputEvent event_info(&point, nullptr, nullptr, false);
-    event_info.add_event(UserInputEvent::EventTypes::CURSOR_MOVE);
-    event_info.add_event(UserInputEvent::EventTypes::LEFT_BUTTON_DOWN);
-    event_info.add_event(UserInputEvent::EventTypes::LEFT_BUTTON_UP);
-    [self generateUserInputEvents:event_info];
+  if (!window || finger_tool_enabled || sender.state != UIGestureRecognizerStateEnded) {
+    return;
   }
-  /* Finger taps are reserved for native iPad UI affordances and viewport gestures. Selection and
-   * active-tool execution are handled by Apple Pencil instead. */
-  UNUSED_VARS(sender);
+  [self viewClickAt:[sender locationInView:window->getView()]];
+}
+
+- (BOOL)scriptViewTap:(CGPoint)point
+{
+  if (!window || finger_tool_enabled || [self blockedReason] != nil) {
+    return NO;
+  }
+  [self viewClickAt:point];
+  return YES;
+}
+
+/** A click at \a location (the view's points), as a finger's tap gives it. */
+- (void)viewClickAt:(CGPoint)location
+{
+  CGPoint point = window->scalePointToWindow(location);
+  tablet_data = [self fingerTabletData];
+  UserInputEvent event_info(&point, nullptr, nullptr, false);
+  event_info.add_event(UserInputEvent::EventTypes::CURSOR_MOVE);
+  event_info.add_event(UserInputEvent::EventTypes::LEFT_BUTTON_DOWN);
+  event_info.add_event(UserInputEvent::EventTypes::LEFT_BUTTON_UP);
+  [self generateUserInputEvents:event_info];
+  view_finger_hovered = false;
+}
+
+/**
+ * Pencil Only (ROUND6 TOUCH-1): a finger landed. Alone, on a 3D View, with no operator waiting
+ * for a click, Blender's cursor goes there, pressing nothing, so the gizmo handle under it lights
+ * up as a pointer's hover would light it; its drag then takes the handle, see #handlePan:. A
+ * waiting operator would follow the cursor, so then nothing is sent.
+ */
+- (void)viewFingerLanded:(UITouch *)touch fingers:(NSUInteger)fingers
+{
+  view_finger_hovered = false;
+  if (fingers != 1 || view_gizmo_drag || touch.view != window->getView() ||
+      ![self touchBeganInBlenderViewport:touch])
+  {
+    return;
+  }
+  const CGPoint location = [touch preciseLocationInView:window->getView()];
+  const GHOST_IOSTouchAnswer answer = [self touchAnswerAt:location];
+  if (answer.place != GHOST_kIOSPlaceView3D || answer.modal) {
+    return;
+  }
+  view_finger_start = location;
+  view_finger_hovered = true;
+  [self sendPointerMove:location];
+}
+
+/** A drag of the gizmo's handle a finger began is over: released, or with \a cancelled, Escape
+ * first, so it puts back what it moved. */
+- (void)endViewGizmoDrag:(BOOL)cancelled
+{
+  if (!view_gizmo_drag) {
+    return;
+  }
+  view_gizmo_drag = false;
+  view_finger_hovered = false;
+  if (!window || !system) {
+    return;
+  }
+  UserInputEvent event_info(nullptr, nullptr, nullptr, false);
+  if (cancelled) {
+    event_info.add_event(UserInputEvent::EventTypes::CANCEL_TOOL);
+  }
+  event_info.add_event(UserInputEvent::EventTypes::LEFT_BUTTON_UP);
+  [self generateUserInputEvents:event_info];
+}
+
+/** Pencil Only: a finger's drag that began on a gizmo's handle drags it (ROUND6 TOUCH-1). True
+ * while it does. */
+- (BOOL)viewGizmoDrag:(GHOSTUIPanGestureRecognizer *)sender
+{
+  pointer_finger = true;
+  const BOOL taken = [self viewGizmoDragFinger:sender];
+  pointer_finger = false;
+  return taken;
+}
+
+- (BOOL)viewGizmoDragFinger:(GHOSTUIPanGestureRecognizer *)sender
+{
+  if (sender.state == UIGestureRecognizerStateBegan) {
+    [self endViewGizmoDrag:YES];
+    if (!view_finger_hovered || sender.numberOfTouches != 1 ||
+        ![self touchAnswerAt:view_finger_start].gizmo)
+    {
+      view_finger_hovered = false;
+      return NO;
+    }
+    view_gizmo_drag = true;
+    CGPoint start = window->scalePointToWindow(view_finger_start);
+    tablet_data = [self fingerTabletData];
+    UserInputEvent down(&start, nullptr, nullptr, false);
+    down.add_event(UserInputEvent::EventTypes::CURSOR_MOVE);
+    down.add_event(UserInputEvent::EventTypes::LEFT_BUTTON_DOWN);
+    [self generateUserInputEvents:down];
+  }
+  if (!view_gizmo_drag) {
+    return NO;
+  }
+  if (sender.state == UIGestureRecognizerStateBegan ||
+      sender.state == UIGestureRecognizerStateChanged)
+  {
+    if (sender.numberOfTouches > 1) {
+      /* A second finger: the drag the finger began is abandoned, as a mouse's Escape would. */
+      [self endViewGizmoDrag:YES];
+      return YES;
+    }
+    [self sendPointerMove:[sender locationInView:window->getView()]];
+    return YES;
+  }
+  [self endViewGizmoDrag:sender.state != UIGestureRecognizerStateEnded];
+  return YES;
+}
+
+/**
+ * Two, three or four fingers tapped the view (ROUND6 TOUCH-3, finding A12): the shell's, not a key
+ * map's. Two undo and three redo, through the one gate Undo's button passes; four show or hide the
+ * interface around the view. The shell hears of it as `GHOSTIOSFingersTapped`; Blender is sent
+ * nothing, so no key map preset decides and no waiting operation is handed it.
+ */
+- (void)fingersTapped:(int)fingers
+{
+  [NSNotificationCenter.defaultCenter postNotificationName:@"GHOSTIOSFingersTapped"
+                                                    object:nil
+                                                  userInfo:@{@"fingers" : @(fingers)}];
 }
 
 - (void)handleTap2F:(GHOSTUITapGestureRecognizer *)sender
@@ -2549,14 +2945,7 @@ static UIBezierPath *pointer_move()
   if (sender.state != UIGestureRecognizerStateEnded || [self fingerTweakHolds]) {
     return;
   }
-
-  CGPoint touch_point = [sender locationInView:window->getView()];
-  CGFloat scale = [window->getView() contentScaleFactor];
-  touch_point.x *= scale;
-  touch_point.y *= scale;
-
-  system->pushEvent(
-      std::make_unique<GHOST_Event>(system->getMilliSeconds(), GHOST_kEventTwoFingerTap, window));
+  [self fingersTapped:2];
 }
 
 - (void)handleTap3F:(GHOSTUITapGestureRecognizer *)sender
@@ -2564,14 +2953,7 @@ static UIBezierPath *pointer_move()
   if (sender.state != UIGestureRecognizerStateEnded || [self fingerTweakHolds]) {
     return;
   }
-
-  CGPoint touch_point = [sender locationInView:window->getView()];
-  CGFloat scale = [window->getView() contentScaleFactor];
-  touch_point.x *= scale;
-  touch_point.y *= scale;
-
-  system->pushEvent(std::make_unique<GHOST_Event>(
-      system->getMilliSeconds(), GHOST_kEventThreeFingerTap, window));
+  [self fingersTapped:3];
 }
 
 - (void)handleTap4F:(GHOSTUITapGestureRecognizer *)sender
@@ -2579,20 +2961,17 @@ static UIBezierPath *pointer_move()
   if (sender.state != UIGestureRecognizerStateEnded || [self fingerTweakHolds]) {
     return;
   }
-
-  CGPoint touch_point = [sender locationInView:window->getView()];
-  CGFloat scale = [window->getView() contentScaleFactor];
-  touch_point.x *= scale;
-  touch_point.y *= scale;
-
-  system->pushEvent(
-      std::make_unique<GHOST_Event>(system->getMilliSeconds(), GHOST_kEventFourFingerTap, window));
+  [self fingersTapped:4];
 }
 
 - (void)handlePan:(GHOSTUIPanGestureRecognizer *)sender
 {
-  /* With the Pencil on the tool: one finger orbits, two or three pan. */
+  /* With the Pencil on the tool: one finger orbits, two or three pan; a drag that began on a
+   * gizmo's handle drags it (ROUND6 TOUCH-1). */
   if (finger_tool_enabled) {
+    return;
+  }
+  if ([self viewGizmoDrag:sender]) {
     return;
   }
   [self handleNavigationDrag:sender orbitingFingers:1];
@@ -2814,6 +3193,7 @@ static UIBezierPath *pointer_move()
 - (void)applicationWillResignActive:(NSNotification *)notification
 {
   UNUSED_VARS(notification);
+  [self endViewGizmoDrag:YES];
   [self endInterfaceTouch:YES];
   [self stopScrollMomentum];
   [self releaseKeys];
@@ -2896,37 +3276,10 @@ static bool ios_momentum_stopped(const CGPoint velocity)
   }
 }
 
-#if !defined(APPLE_TARGET_VISIONOS)
-- (void)handleEdgeSwipe:(UIScreenEdgePanGestureRecognizer *)gesture
-{
-  if (gesture.state != UIGestureRecognizerStateEnded) {
-    return;
-  }
-
-  UIView *view = window->getView();
-  CGPoint location = [gesture locationInView:view];
-  CGSize viewSize = view.bounds.size;
-
-  GHOST_TTouchEventSubTypes ghostEventType;
-
-  if (gesture.edges == UIRectEdgeLeft) {
-    ghostEventType = GHOST_kTouchEventEdgeSwipeInLeft;
-  }
-  else if (gesture.edges == UIRectEdgeRight) {
-    ghostEventType = GHOST_kTouchEventEdgeSwipeInRight;
-  }
-  else {
-    /* For now only handle left/right. */
-    return;
-  }
-
-  system->pushEvent(std::make_unique<GHOST_EventTouch>(
-      system->getMilliSeconds(), window, ghostEventType, location.x, location.y));
-}
-#endif
 
 - (void)handleHover:(GHOSTUIHoverGestureRecognizer *)sender
 {
+  ios_pencil_seen();
   if (!pencil_context_menu.active && (sender.state == UIGestureRecognizerStateBegan ||
                                      sender.state == UIGestureRecognizerStateChanged))
   {
@@ -3085,6 +3438,7 @@ static bool ios_momentum_stopped(const CGPoint velocity)
 - (void)pencilInteraction:(UIPencilInteraction *)interaction
             didReceiveTap:(UIPencilInteractionTap *)tap
 {
+  ios_pencil_seen();
   const UIPencilPreferredAction action = UIPencilInteraction.preferredTapAction;
   if (action != UIPencilPreferredActionIgnore &&
       action != UIPencilPreferredActionRunSystemShortcut)
@@ -3096,6 +3450,7 @@ static bool ios_momentum_stopped(const CGPoint velocity)
 - (void)pencilInteraction:(UIPencilInteraction *)interaction
         didReceiveSqueeze:(UIPencilInteractionSqueeze *)squeeze
 {
+  ios_pencil_seen();
   const UIPencilPreferredAction action = UIPencilInteraction.preferredSqueezeAction;
   ios_squeeze_log([NSString stringWithFormat:@"Squeeze reached Blender: phase %ld, preferred action %ld",
                                              long(squeeze.phase),

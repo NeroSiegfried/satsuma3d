@@ -171,8 +171,6 @@ typedef struct UserInputEvent {
   GHOSTUIHoverGestureRecognizer *hover_gesture_recognizer;
 #if !defined(APPLE_TARGET_VISIONOS)
   UIPencilInteraction *pencil_interaction;
-  UIScreenEdgePanGestureRecognizer *edge_swipe_left;
-  UIScreenEdgePanGestureRecognizer *edge_swipe_right;
 #endif
   // GHOSTUILongPressGestureRecognizer *long_press_gesture_recognizer;
 
@@ -213,6 +211,32 @@ typedef struct UserInputEvent {
   CGPoint pencil_navigation_start;
   bool last_tap_with_pencil;
   bool finger_tool_enabled;
+  /* Pencil Only (ROUND6 TOUCH-1): a finger that landed alone on a 3D View with no operator waiting
+   * put Blender's cursor there, so a gizmo's handle under it lights up; where it landed, in the
+   * view's points; and whether its drag is that handle's (pressed, the moves, the release) rather
+   * than the orbit. */
+  bool view_finger_hovered;
+  CGPoint view_finger_start;
+  bool view_gizmo_drag;
+  /* Pencil and Fingers (ROUND6 TOUCH-2): the finger on the tool presses nothing until it is told
+   * apart (moved past the slop: the press where it began, then the moves; lifted inside it: a
+   * click; a second finger first: nothing, it is navigation). Where it began, in the view's points;
+   * whether an operator was already waiting as it landed; whether its press began a drag of the
+   * tool's own (only that is undone with Escape when a second finger lands). A check script's
+   * `finger` step holds the state instead of a touch. */
+  /* The pointer events sent now are a finger's (ROUND6 TOUCH-4): marked as one, so Blender
+   * measures them with a finger's distances. */
+  bool pointer_finger;
+  bool finger_pending;
+  bool finger_scripted;
+  CGPoint finger_start;
+  bool finger_landed_modal;
+  bool finger_drag_owned;
+  /* The current tool touch is the Pencil's, and when a Pencil last lifted: a palm's touches,
+   * landing while it is down or just after, are kept from everything (ROUND6 TOUCH-2). */
+  bool pencil_touch_is_pencil;
+  CFTimeInterval pencil_lifted_at;
+  NSMutableSet<UITouch *> *palm_touches;
   /* Fingers moving objects with the Tweak tool, see #GHOST_IOSNativeInterface::finger_tweak_touch,
    * and whether one held an object since the gesture began: navigation waits for all to lift. */
   NSMutableSet<UITouch *> *finger_tweak_touches;

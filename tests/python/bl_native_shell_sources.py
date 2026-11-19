@@ -725,7 +725,10 @@ LOG_KINDS = {
     'gizmo': 'the gestures on the navigation gizmo',
     'panel': 'when side panels opened and closed',
     'device': "this iPad's chip and memory",
-    'touch': "the kinds of finger gestures on the Desktop Interface's controls",
+    'touch': "the kinds of finger gestures on the Desktop Interface's controls and what fingers do",
+    'launch': "each launch with the app's version, this iPad's model and the memory available",
+    'session': 'whether the last session ended cleanly',
+    'exit': 'why iOS ended the app when it reports it',
 }
 writers = ''.join(path.read_text(encoding='utf-8', errors='replace')
                   for path in (SWIFT.parents[3]).rglob('*') if path.suffix in ('.cc', '.mm', '.swift'))
@@ -1033,5 +1036,206 @@ detach = ghost_window_text[ghost_window_text.index('- (void)detachBlender'):]
 detach = detach[:detach.index('\n}\n')]
 check('[original_text release];' in detach,
       "R6 0.1: the text Cancel puts back is released when Blender's window goes")
+
+# ROUND6 0.4 (E5): the shell compares Blender's context mode (`ShellModel.mode`, from
+# `CTX_data_mode_string`) only with strings Blender gives it. "pose" for Pose Mode's "posemode", and
+# a prefix "edit_" no mode has, kept Pose Mode's transform settings away for good. Every literal
+# compared with the mode, listed with it, or used as its prefix or suffix is one of Blender's.
+context_source = (ROOT / 'source/blender/blenkernel/intern/context.cc').read_text(encoding='utf-8')
+mode_table = context_source[context_source.index('static const char *data_mode_strings[] = {'):]
+mode_strings = set(re.findall(r'"(\w+)"', mode_table[:mode_table.index('};')]))
+check(len(mode_strings) >= 27 and {'posemode', 'objectmode', 'mesh_edit'} <= mode_strings,
+      "R6 0.4: Blender's context mode strings read (%d)" % len(mode_strings))
+mode_expr = r'(?:\b(?:model|self|\$0|shell\.model)\.mode|\bcontextMode)\b'
+mode_uses, wrong_modes = 0, []
+for path in sources():
+    text = path.read_text(encoding='utf-8')
+    text = re.sub(r'//[^\n]*', '', text)
+    found = []
+    found += [(m.start(), [m.group(1)]) for m in re.finditer(mode_expr + r'\s*[!=]=\s*"([^"]*)"', text)]
+    found += [(m.start(), [m.group(1)]) for m in re.finditer(r'"([^"]*)"\s*[!=]=\s*' + mode_expr, text)]
+    found += [(m.start(), re.findall(r'"([^"]*)"', m.group(1)))
+              for m in re.finditer(r'\[([^\[\]]*)\]\.contains\(' + mode_expr + r'\)', text)]
+    for m in re.finditer(mode_expr + r'\.has(Prefix|Suffix)\("([^"]*)"\)', text):
+        affix = m.group(2)
+        matched = [mode for mode in mode_strings
+                   if (mode.startswith(affix) if m.group(1) == 'Prefix' else mode.endswith(affix))]
+        found.append((m.start(), [] if matched else [m.group(0)]))
+        mode_uses += 1
+    for start, literals in found:
+        mode_uses += len(literals)
+        wrong_modes += ['%s:%d %s' % (path.name, text.count('\n', 0, start) + 1, literal)
+                        for literal in literals if literal not in mode_strings]
+check(mode_uses >= 5 and not wrong_modes,
+      "R6 0.4: every string the shell compares with Blender's mode is one Blender gives (%d uses; %s)"
+      % (mode_uses, wrong_modes))
+row_text = (SWIFT / 'ToolSettingsRow.swift').read_text(encoding='utf-8')
+check('model.hasTransformSettings' in row_text and 'flag("transform_settings")' in
+      (SWIFT / 'ShellModel.swift').read_text(encoding='utf-8') and
+      'builder.add(top, "transform_settings"' in bridge_text,
+      "R6 0.4: the row of transform settings shows where Blender says the mode has them")
+
+# ROUND6 0.7 (C1, part): Settings › Quick Actions hides the actions, never a waiting operation's
+# Confirm and Cancel, which are the way out of it. Every place the shell reads the setting to hide
+# something keeps the modal bar (`modalKey`) on the same line.
+quick_gates = []
+for path in sources():
+    if path.name == 'SettingsSheet.swift':
+        continue  # Where the setting is stored and its toggle.
+    for number, line in enumerate(code_only(path.read_text(encoding='utf-8')).splitlines(), 1):
+        if 'showQuickActions' in line and '@AppStorage' not in line:
+            quick_gates.append((path.name, number, 'modalKey' in line))
+check(len(quick_gates) >= 2 and all(kept for _, _, kept in quick_gates),
+      "R6 0.7: every use of the Quick Actions setting keeps a waiting operation's Confirm and Cancel (%s)"
+      % ['%s:%d' % (name, number) for name, number, kept in quick_gates if not kept])
+
+# ROUND6 TOUCH-1 (A4, E8, X1; decision R6-1): fingers use the tool until an Apple Pencil is seen,
+# and a finger's tap always selects. What fingers do is read in one place, which knows "nobody chose
+# yet"; nothing else reads the stored choice as a plain bool (a missing key read as false was the
+# fault: Pencil Only on an iPad that never saw a Pencil).
+plain_reads = []
+for path in sources():
+    for number, line in enumerate(code_only(path.read_text(encoding='utf-8')).splitlines(), 1):
+        if 'fingerUsesToolKey' in line and path.name not in ('SettingsSheet.swift', 'ImageEditor.swift'):
+            plain_reads.append('%s:%d' % (path.name, number))
+        if re.search(r'bool\(forKey:\s*(SettingsModel\.)?fingerUsesToolKey', line):
+            plain_reads.append('%s:%d' % (path.name, number))
+settings_text = (SWIFT / 'SettingsSheet.swift').read_text(encoding='utf-8')
+image_text = (SWIFT / 'ImageEditor.swift').read_text(encoding='utf-8')
+check(not plain_reads and 'static var fingerUsesTool: Bool {' in settings_text and
+      'defaults.object(forKey: fingerUsesToolKey) as? Bool' in settings_text and
+      '!defaults.bool(forKey: pencilSeenKey)' in settings_text and
+      'private var fingerChoice: Bool?' in image_text and 'view.fingerPaints = SettingsModel.fingerUsesTool' in image_text,
+      "R6 TOUCH-1: what fingers do is read in one place that knows nobody chose (%s)" % plain_reads)
+# Every place a person picks the touch setting keeps it: Settings' rows, the header's One Finger, a
+# message's Keep Fingers on Tools. `setFingerUsesTool` alone (this launch, not kept) is for the
+# Pencil being seen, the window's first layout and check scripts.
+topbar_text = (SWIFT / 'TopBar.swift').read_text(encoding='utf-8')
+one_finger = topbar_text[topbar_text.index('Label("One Finger"') - 600:topbar_text.index('Label("One Finger"')]
+check('commands.chooseFingerUsesTool(true)' in one_finger and 'commands.chooseFingerUsesTool(false)' in one_finger and
+      'commands.setFingerUsesTool(' not in one_finger and
+      'model.choose(.pencilOnly)' in settings_text and 'model.choose(.pencilAndFingers)' in settings_text and
+      'model.touchInput = .' not in settings_text and
+      'ShellCommands.current?.chooseFingerUsesTool(true)' in (SWIFT / 'ShellModel.swift').read_text(encoding='utf-8'),
+      "R6 TOUCH-1: every choice of what fingers do is kept, wherever it is made")
+# The header's One Finger is in More at every rung, not only the narrowest.
+overflow = topbar_text[topbar_text.index('private var overflowMenu: some View {'):]
+rung_blocks = []
+for m in re.finditer(r'if (?:!shown\.shading \|\| )?model\.headerRung == 0 \{', overflow):
+    rung_blocks.append((m.start(), balanced(overflow, m.end() - 1, '{', '}')))
+label_at = overflow.index('Label("One Finger"')
+check(rung_blocks and not any(start < label_at < end for start, end in rung_blocks),
+      "R6 TOUCH-1: One Finger is offered at every header rung")
+# The Pencil is seen where the window first meets it (a touch, a hover, a squeeze or tap), and the
+# shell hears of it by the one name; a finger's tap on an iPad where fingers move the view clicks.
+ghost_r6 = (ROOT / 'intern/ghost/intern/GHOST_WindowIOS.mm').read_text(encoding='utf-8')
+tap_body = ghost_r6[ghost_r6.index('- (void)handleTap:(GHOSTUITapGestureRecognizer *)sender'):]
+tap_body = tap_body[:tap_body.index('\n}\n')]
+check(ghost_r6.count('ios_pencil_seen();') >= 4 and '@"GHOSTIOSPencilSeen"' in ghost_r6 and
+      'Notification.Name("GHOSTIOSPencilSeen")' in (SWIFT / 'DocumentWindow.swift').read_text(encoding='utf-8') and
+      'UIUserInterfaceIdiomPhone' not in tap_body and 'viewClickAt:' in tap_body,
+      "R6 TOUCH-1: the first Pencil is told to the shell, and a finger's tap clicks on an iPad too")
+# A finger's drag that begins on a gizmo's handle drags it where fingers move the view: the pan asks
+# before it orbits, from where the finger landed, as Blender answers it.
+pan_body = ghost_r6[ghost_r6.index('- (void)handlePan:(GHOSTUIPanGestureRecognizer *)sender'):]
+pan_body = pan_body[:pan_body.index('\n}\n')]
+check(0 < pan_body.find('viewGizmoDrag:') < pan_body.find('handleNavigationDrag:') and
+      '[self touchAnswerAt:view_finger_start].gizmo' in ghost_r6 and 'r_answer->gizmo =' in bridge_text,
+      "R6 TOUCH-1: a finger's drag from a gizmo's handle drags it before the view would orbit")
+
+# ROUND6 TOUCH-2 (A1, E1): a second finger never throws work away. A finger on the tool presses
+# nothing as it lands; a second finger before the press sends nothing; after it, Escape only for a
+# drag of the tool's own; the palm under a Pencil takes no part; the shell's hold ends the finger.
+def objc_method(text, signature):
+    body = text[text.index(signature):]
+    return body[:body.index('\n}\n')]
+
+
+began = objc_method(ghost_r6, '- (void)fingerToolBegan:(CGPoint)location')
+second = objc_method(ghost_r6, '- (void)fingerToolSecondFinger')
+send_event_r6 = objc_method(ghost_r6, '- (void)sendEvent:(UIEvent *)event')
+check('generateUserInputEvents' not in began and 'touchAnswerAt:location].modal' in began,
+      "R6 TOUCH-2: a finger on the tool presses nothing as it lands, and notes whether an operator waits")
+owned_at = second.find('if (finger_drag_owned)')
+check(0 < second.find('if (finger_pending)') < owned_at < second.find('[self cancelPencilStroke];') and
+      'CANCEL_TOOL' not in second and 'finger_drag_owned = !finger_landed_modal;' in ghost_r6,
+      "R6 TOUCH-2: a second finger sends Escape only for a drag the finger began with nothing waiting")
+check('[self fingerToolSecondFinger];' in send_event_r6 and
+      'current_pencil_touch.type == UITouchTypeDirect) {\n      [self cancelPencilStroke];' not in send_event_r6 and
+      send_event_r6.find('[palm_touches addObject:touch]') < send_event_r6.find('handleNavigationButtonTouch:') and
+      'if ([palm_touches containsObject:touch]) {\n    return NO;' in ghost_r6,
+      "R6 TOUCH-2: the second finger goes through the one rule, and the palm is kept from everything first")
+check('wm_apple_ios_window_hold_took_touch(model.window)' in (SWIFT / 'DocumentWindow.swift').read_text(encoding='utf-8'),
+      "R6 TOUCH-2: the shell's hold ends what the finger began, so no click follows the menu")
+
+# ROUND6 TOUCH-3 (C2, A12): the touch gestures are the shell's, whatever the key map; Undo and Redo
+# pass one gate, wherever they are asked for. The window sends Blender no tap or edge event, no key
+# map preset binds one, and no edge recognizer is left; the taps run what the buttons run.
+ghost_r6 = (ROOT / 'intern/ghost/intern/GHOST_WindowIOS.mm').read_text(encoding='utf-8')
+check(not re.search(r'GHOST_kEvent(Two|Three|Four)FingerTap', ghost_r6) and 'GHOST_EventTouch>' not in ghost_r6 and
+      'UIScreenEdgePanGestureRecognizer' not in ghost_r6 and
+      '@"GHOSTIOSFingersTapped"' in ghost_r6,
+      "R6 TOUCH-3: the window gives the finger taps to the shell, not to Blender's key maps")
+presets = sorted((ROOT / 'scripts/presets/keyconfig/keymap_data').glob('*.py'))
+touch_bound = ['%s:%d' % (path.name, number) for path in presets
+               for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1) if "'TOUCH_" in line]
+check(len(presets) >= 2 and not touch_bound,
+      "R6 TOUCH-3: no key map preset binds a touch gesture (%s)" % touch_bound)
+window_r6 = (SWIFT / 'DocumentWindow.swift').read_text(encoding='utf-8')
+tapped = window_r6[window_r6.index('@objc private func fingersTapped'):]
+tapped = tapped[:tapped.index('\n  }\n')]
+undo_runs = set()
+for path in sources():
+    undo_runs |= set(re.findall(r'Operators\.run\("(ED_OT_(?:undo|redo))"\)', path.read_text(encoding='utf-8')))
+check('Operators.run("ED_OT_undo")' in tapped and 'Operators.run("ED_OT_redo")' in tapped and
+      undo_runs == {'ED_OT_undo', 'ED_OT_redo'} and 'Notification.Name("GHOSTIOSFingersTapped")' in window_r6,
+      "R6 TOUCH-3: the taps run Undo and Redo as their buttons do")
+views_text = (SWIFT.parents[1] / 'intern/wm_native_ui_views.cc').read_text(encoding='utf-8')
+run_body = views_text[views_text.index('bool operator_run(bContext *C,'):]
+run_body = run_body[:run_body.index('\n}\n')]
+check(0 < run_body.find('WM_native_ui_undo_refusal(C)') < run_body.find('WM_operator_poll(C, ot)') and
+      'WM_native_ui_is_undo_command(idname)' in views_text[views_text.index('operators.live = '):] and
+      'WM_native_ui_undo_refusal(C); !refusal.empty()' in bridge_text and 'ELEM(target, "undo", "redo") ||' in bridge_text,
+      "R6 TOUCH-3: one gate for Undo and Redo, answered at once, never held back")
+
+# ROUND6 TOUCH-4 (A13, E2, H11): a finger's tolerances are a finger's. Nothing of the bridge or the
+# shell writes the person's click, drag or motion thresholds or tooltips; every finger GHOST sends
+# Blender is marked as one; the WM picks a finger's distances in points where the event says so.
+writers_u = []
+for path in [SWIFT.parents[1] / 'intern' / name for name in ('wm_native_ui.cc', 'wm_native_ui_views.cc',
+                                                              'wm_apple_ios_native.cc',
+                                                              'wm_apple_ios_finger_tweak.cc')]:
+    for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
+        if re.search(r'U\.(drag_threshold\w*|move_threshold|dbl_click_time)\s*=|U\.flag\s*&=\s*~USER_TOOLTIPS', line):
+            writers_u.append('%s:%d' % (path.name, number))
+        if path.name == 'wm_apple_ios_finger_tweak.cc' and 'U.drag_threshold' in line:
+            writers_u.append('%s:%d (a finger measured with the tablet\'s threshold)' % (path.name, number))
+check(not writers_u, "R6 TOUCH-4: the person's thresholds and tooltips are theirs, and a finger is measured as one (%s)"
+      % writers_u)
+query_text = (SWIFT.parents[1] / 'intern/wm_event_query.cc').read_text(encoding='utf-8')
+system_text = (SWIFT.parents[1] / 'intern/wm_event_system.cc').read_text(encoding='utf-8')
+drag_body = query_text[query_text.index('int WM_event_drag_threshold(const wmEvent *event)'):]
+drag_body = drag_body[:drag_body.index('\n}\n')]
+dbl_body = system_text[system_text.index('static bool wm_event_is_double_click('):]
+dbl_body = dbl_body[:dbl_body.index('\n}\n')]
+check('event->tablet.is_finger' in drag_body and 'WM_event_finger_double_tap_distance()' in dbl_body and
+      'wm_cursor_motion_threshold()' in query_text[query_text.index('bool WM_cursor_test_motion_and_update('):] and
+      'Active == GHOST_kTabletModeFinger' in system_text,
+      "R6 TOUCH-4: drag, double tap and same place are a finger's when the event is one")
+# Every place GHOST builds a finger's event marks it: the tool finger, the tap, the gizmo's drag,
+# the interface (13B) through the pointer path while a finger sends it.
+for name in ('- (void)fingerToolPress', '- (void)viewClickAt:(CGPoint)location'):
+    body = objc_method(ghost_r6, name)
+    check('[self fingerTabletData]' in body and 'GHOST_TABLET_DATA_NONE' not in body,
+          "R6 TOUCH-4: %s marks a finger's event" % name.split(')')[1].split(':')[0])
+move_body = objc_method(ghost_r6, '- (void)sendPointerMove:(CGPoint)location')
+check('pointer_finger ? [self fingerTabletData]' in move_body and 'pointer_finger = touch.type == UITouchTypeDirect;' in ghost_r6,
+      "R6 TOUCH-4: a finger on Blender's interface is marked as one through the pointer path")
+keymap_text = (ROOT / 'scripts/presets/keyconfig/keymap_data/blender_default.py').read_text(encoding='utf-8')
+check("(params.use_mouse_emulate_3_button or _touch_platform()) and params.select_mouse == 'LEFTMOUSE'" in keymap_text,
+      "R6 TOUCH-4: a double tap on an edge selects its loop on the iPad (PLAN 4.3)")
+check('"Select Menu…"' in (SWIFT / 'DocumentWindow.swift').read_text(encoding='utf-8') and
+      'startswith("select_menu:")' in bridge_text and 'RNA_boolean_set(&props, "enumerate", true);' in bridge_text,
+      "R6 TOUCH-4: the long-press menu has Select Menu…, the list of what is under the finger")
 
 print('PASS: native shell sources ' + json.dumps(checks))

@@ -220,6 +220,10 @@ final class ShellModel {
     else if target.hasPrefix("action:") {
       send(target, .invoke)
     }
+    else if target == "fingers:tool" {
+      /* A message's Keep Fingers on Tools (ROUND6 TOUCH-1). */
+      ShellCommands.current?.chooseFingerUsesTool(true)
+    }
   }
   var canUndo: Bool { node("undo")?.enabled ?? false }
   var canRedo: Bool { node("redo")?.enabled ?? false }
@@ -362,6 +366,9 @@ final class ShellModel {
   var shading: String { text("shading") ?? "solid" }
   /** In mesh edit mode: `VERT`, `EDGE` or `FACE`. */
   var meshSelectMode: String { node("select_mode")?.choice?.value ?? "VERT" }
+  /** Whether the mode's header has Transform Orientation and Pivot Point in Blender: Object Mode,
+   * the edit modes, Pose Mode, Weight Paint on a posed armature. Blender decides, not mode names. */
+  var hasTransformSettings: Bool { flag("transform_settings") }
   /** Transform orientation, pivot, snapping and proportional editing, and the mode's mirror axes,
    * by name: `mirror_axes` the axes there are and `mirror` those on, as letters. */
   var transformSettings: [String: String] {
@@ -392,6 +399,9 @@ final class ShellModel {
   /** Blender's viewport has shown its first frame. */
   private(set) var viewportReady = false
   private(set) var documentsAvailable = false
+  /** What the header says about the document while it is not saved, such as "Not saved" after a
+   * failed write (ROUND6 SAFE-1); empty when it is saved. */
+  private(set) var documentStatus = ""
 #if os(visionOS)
   /** The window shows, not the launcher: a hidden window's ornaments still show there. */
   private(set) var windowVisible = true
@@ -476,6 +486,7 @@ final class ShellModel {
       viewportReady = true
     }
     set(\.documentsAvailable, wm_apple_ios_documents_available())
+    set(\.documentStatus, wm_apple_ios_document_status() ?? "")
 #if os(visionOS)
     set(\.windowVisible, wm_apple_ios_document_window_visible())
 #endif

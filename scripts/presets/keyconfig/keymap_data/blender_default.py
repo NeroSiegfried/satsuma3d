@@ -228,6 +228,14 @@ class Params:
 # Constants
 
 from math import pi
+
+
+def _touch_platform():
+    # The iPad, where the interface is touched: Python reports `ios` there.
+    import sys
+    return sys.platform == "ios" or "iphoneos" in getattr(sys.implementation, "_multiarch", "")
+
+
 PI_2 = pi / 2.0
 
 # Physical layout.
@@ -824,14 +832,6 @@ def km_screen(params):
          {"properties": [("direction", 'NEXT')]}),
         ("screen.workspace_cycle", {"type": 'PAGE_UP', "value": 'PRESS', "ctrl": True},
          {"properties": [("direction", 'PREV')]}),
-        # Zen mode
-        ("screen.screen_full_area", {"type": 'TOUCH_FOUR_FINGER_TAP', "value": "PRESS"},
-         {"properties": [("use_hide_panels", True)]}),
-        # Edge swipe
-        ("screen.edge_swipe", {"type": 'TOUCH_EDGE_SWIPE_IN_LEFT', "value": "PRESS"},
-         {"properties": [("direction", 'IN_LEFT')]}),
-        ("screen.edge_swipe", {"type": 'TOUCH_EDGE_SWIPE_IN_RIGHT', "value": "PRESS"},
-         {"properties": [("direction", 'IN_RIGHT')]}),
         # Quad view
         ("screen.region_quadview", {"type": 'Q', "value": 'PRESS', "ctrl": True, "alt": True}, None),
         # Repeat last
@@ -846,8 +846,6 @@ def km_screen(params):
         # Undo
         ("ed.undo", {"type": 'Z', "value": 'PRESS', "ctrl": True, "repeat": True}, None),
         ("ed.redo", {"type": 'Z', "value": 'PRESS', "shift": True, "ctrl": True, "repeat": True}, None),
-        ("ed.undo", {"type": 'TOUCH_TWO_FINGER_TAP', "value": "PRESS", "repeat": True}, None),
-        ("ed.redo", {"type": 'TOUCH_THREE_FINGER_TAP', "value": "PRESS", "repeat": True}, None),
         # Render
         ("render.render", {"type": 'F12', "value": 'PRESS'},
          {"properties": [("use_viewport", True)]}),
@@ -5739,7 +5737,9 @@ def km_edit_mesh(params):
         *_template_items_context_menu("VIEW3D_MT_edit_mesh_context_menu", params.context_menu_event),
     ])
 
-    if params.use_mouse_emulate_3_button and params.select_mouse == 'LEFTMOUSE':
+    # A finger has no Alt: on the iPad a double tap on an edge selects its loop, as with an emulated
+    # three-button mouse (PLAN 4.3, ROUND6 TOUCH-4).
+    if (params.use_mouse_emulate_3_button or _touch_platform()) and params.select_mouse == 'LEFTMOUSE':
         items.extend([
             ("mesh.loop_select", {"type": params.select_mouse, "value": 'DOUBLE_CLICK'}, None),
             ("mesh.loop_select", {"type": params.select_mouse, "value": 'DOUBLE_CLICK', "shift": True},

@@ -31,9 +31,17 @@ final class ShellCommands {
     Self.current = self
   }
 
+  /** What one finger does in this window now, without keeping it as a choice. */
   func setFingerUsesTool(_ useTool: Bool) {
     model.fingerUsesTool = useTool
     wm_apple_ios_window_set_finger_tool(model.window, useTool)
+  }
+
+  /** The person chose what one finger does (the header's One Finger, a message's button): kept, as
+   * Settings keeps it, so Settings, the Image Editor and the next launch agree (ROUND6 TOUCH-1). */
+  func chooseFingerUsesTool(_ useTool: Bool) {
+    SettingsModel.chooseFingerUsesTool(useTool)
+    setFingerUsesTool(useTool)
   }
 
   func setInterfaceHidden(_ hidden: Bool) {
@@ -67,10 +75,12 @@ final class ShellCommands {
   }
 
   func shareDocument() {
-    guard let document = wm_apple_ios_open_document() else { return }
-    /* Share the file as it is now. */
-    document.save(to: document.fileURL, for: .forOverwriting) { [weak self] _ in
-      let activity = UIActivityViewController(activityItems: [document.fileURL], applicationActivities: nil)
+    guard wm_apple_ios_open_document() != nil else { return }
+    /* Share the file as it is now: saved in place, or a fresh copy of the work when the document
+     * cannot be written (ROUND6 SAFE-1), never the file as it was last written. */
+    wm_apple_ios_share_document_file(presenter) { [weak self] url in
+      guard let url else { return }
+      let activity = UIActivityViewController(activityItems: [url], applicationActivities: nil)
       activity.popoverPresentationController?.sourceView = self?.shareSource
       self?.presenter?.present(activity, animated: true)
     }
@@ -295,6 +305,20 @@ struct DocumentToolbar: ToolbarContent {
       ToolbarSpacer(.fixed, placement: .topBarLeading)
 #endif
     }
+    if !model.documentStatus.isEmpty {
+      /* The document is not saved: a standing line until a write succeeds or the person answers
+       * (ROUND6 SAFE-1, SAFE-2). Tapping it says why again, with what can be done. */
+      ToolbarItem(placement: .topBarLeading) {
+        Button {
+          wm_apple_ios_document_status_tapped()
+        } label: {
+          Label(model.documentStatus, systemImage: "exclamationmark.triangle.fill")
+            .labelStyle(.titleAndIcon)
+            .foregroundStyle(.orange)
+        }
+          .accessibilityIdentifier("blender.document.status")
+      }
+    }
     if shown.fileEdit {
       ToolbarItem(placement: .topBarLeading) {
         HStack(spacing: 0) {
@@ -499,6 +523,11 @@ struct DocumentToolbar: ToolbarContent {
     Section {
       Button("Save As…", systemImage: "doc.on.doc") { commands.saveDocumentAs() }
       Button("Save as Template…", systemImage: "square.on.square") { commands.saveAsTemplate() }
+      /* The file as it was when it was opened (ROUND6 SAFE-5): documents save themselves, so
+       * this is the way back from a mistake found later. */
+      Button("Restore Version from Opening…", systemImage: "clock.arrow.circlepath") {
+        wm_apple_ios_restore_opening_version()
+      }
     }
     /* Blender's own Import and Export menus, so every format it and its add-ons support is
      * listed. Their file browsers open the system's document picker. */
@@ -567,8 +596,8 @@ struct DocumentToolbar: ToolbarContent {
   }
 
   /** More's first part: every item the header's rung has moved out, in the header's order, so
-   * nothing is in two places and nothing is missing; at the last rung also the view, One Finger
-   * and the tool settings, as a phone has no room for them elsewhere. */
+   * nothing is in two places and nothing is missing; at the last rung also the view and the tool
+   * settings, as a phone has no room for them elsewhere; One Finger at every rung. */
   @ViewBuilder
   private var overflowMenu: some View {
     if !shown.editorMenus {
@@ -623,15 +652,18 @@ struct DocumentToolbar: ToolbarContent {
           } label: {
             Label("View", systemImage: "eye")
           }
-          Menu {
-            sidebarToggle("Use Tool", icon: wm_apple_ios_icon("control.finger_tool", "cursorarrow"),
-                          isOn: model.fingerUsesTool) { commands.setFingerUsesTool(true) }
-            sidebarToggle("Orbit View", icon: wm_apple_ios_icon("operator.VIEW3D_OT_rotate", "rotate.3d"),
-                          isOn: !model.fingerUsesTool) { commands.setFingerUsesTool(false) }
-          } label: {
-            Label("One Finger", systemImage: "hand.point.up")
-          }
         }
+      }
+    }
+    /* What one finger does, at every rung (ROUND6 TOUCH-1): the same choice as Settings', kept. */
+    Section {
+      Menu {
+        sidebarToggle("Use Tool", icon: wm_apple_ios_icon("control.finger_tool", "cursorarrow"),
+                      isOn: model.fingerUsesTool) { commands.chooseFingerUsesTool(true) }
+        sidebarToggle("Orbit View", icon: wm_apple_ios_icon("operator.VIEW3D_OT_rotate", "rotate.3d"),
+                      isOn: !model.fingerUsesTool) { commands.chooseFingerUsesTool(false) }
+      } label: {
+        Label("One Finger", systemImage: "hand.point.up")
       }
     }
     Section {

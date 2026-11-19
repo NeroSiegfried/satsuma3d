@@ -233,6 +233,8 @@ bool wm_apple_ios_touch_at(const void *window, const int x, const int y, GHOST_I
   r->scroll_x = answer.scroll_x;
   r->scroll_y = answer.scroll_y;
   r->takes = answer.takes;
+  r->modal = answer.modal;
+  r->gizmo = answer.gizmo;
   STRNCPY(r->where, answer.where);
   return found;
 }
@@ -248,6 +250,7 @@ GHOST_IOSNativeInterface ghost_interface_create()
     WM_apple_ios_autosave_now(C);
   };
   native.engine_busy = WM_native_ui_engine_busy;
+  native.finger_point_pixels = wm_event_finger_point_pixels_set;
   native.pencil_hover = WM_native_ui_stylus_hover_set;
   native.pencil_roll = WM_native_ui_stylus_roll_set;
   native.navigation_hover = WM_native_ui_navigation_hover_set;

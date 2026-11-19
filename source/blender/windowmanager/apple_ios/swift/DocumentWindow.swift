@@ -107,6 +107,12 @@ public final class DocumentController: UIHostingController<DocumentWindow> {
     NotificationCenter.default.addObserver(self, selector: #selector(templatePresentation(_:)),
                                            name: Notification.Name("BlenderTemplatePresentation"),
                                            object: nil)
+    /* The first Apple Pencil, from the window's input (ROUND6 TOUCH-1). */
+    NotificationCenter.default.addObserver(self, selector: #selector(pencilSeen),
+                                           name: Notification.Name("GHOSTIOSPencilSeen"), object: nil)
+    /* Two, three and four fingers tapping the view (ROUND6 TOUCH-3). */
+    NotificationCenter.default.addObserver(self, selector: #selector(fingersTapped(_:)),
+                                           name: Notification.Name("GHOSTIOSFingersTapped"), object: nil)
     observeScene()
     shell.pullViews()
     NativeViews.shared.checkViews()
@@ -127,6 +133,38 @@ public final class DocumentController: UIHostingController<DocumentWindow> {
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+  /**
+   * An Apple Pencil touched, hovered or was squeezed (ROUND6 TOUCH-1, decision R6-1). The first
+   * time, while nobody chose what fingers do, fingers stop using the tool and move the view, and
+   * one message says so, with the way to keep them on the tool.
+   */
+  @objc private func pencilSeen() {
+    guard SettingsModel.notePencilSeen() else { return }
+    commands.setFingerUsesTool(false)
+    model.messages.say("Apple Pencil now uses the tool. Fingers move the view; a tap still selects.",
+                       button: "Keep Fingers on Tools", target: "fingers:tool")
+    WM_native_ui_log("touch", "pencil seen: fingers move the view")
+  }
+
+  /**
+   * Fingers tapped the view (ROUND6 TOUCH-3, finding A12): the shell's gestures, whichever key map
+   * Blender has. Two undo and three redo, as the Undo and Redo buttons do, through the same gate,
+   * which refuses with a word while an operation waits; four show or hide the interface around the
+   * view, the shell's focus.
+   */
+  @objc private func fingersTapped(_ note: Notification) {
+    switch note.userInfo?["fingers"] as? Int {
+      case 2:
+        Operators.run("ED_OT_undo")
+      case 3:
+        Operators.run("ED_OT_redo")
+      case 4:
+        commands.setInterfaceHidden(!model.interfaceHidden)
+      default:
+        return
+    }
+  }
 
   @objc private func snapshotsPublished() {
     let desktop = model.desktop
@@ -224,10 +262,10 @@ public final class DocumentController: UIHostingController<DocumentWindow> {
     updateTopBarBottom()
     CheckDocumentBanner.place(in: view, below: model.topBarBottom)
     if !touchSettingsApplied, view.window != nil {
-      /* The iPad's saved Pencil and touch choice; a phone has no Pencil, so its finger starts
-       * with the tool. */
+      /* What fingers do: as chosen, or until someone chooses, the tool until a Pencil is seen
+       * (ROUND6 TOUCH-1); a phone has no Pencil, so its finger uses the tool. */
       touchSettingsApplied = true
-      commands.setFingerUsesTool(UIDevice.current.userInterfaceIdiom == .phone || SwiftSettings.fingerUsesTool)
+      commands.setFingerUsesTool(SwiftSettings.fingerUsesTool)
     }
   }
 
@@ -592,8 +630,21 @@ extension DocumentController: UIGestureRecognizerDelegate {
   @objc private func contextMenuPress(_ press: UILongPressGestureRecognizer) {
     /* Blender's own interface has its own context menus. */
     guard press.state == .began, !model.desktop else { return }
+    /* The finger pressed nothing yet, and its lifting is no click (ROUND6 TOUCH-2). */
+    wm_apple_ios_window_hold_took_touch(model.window)
     let point = press.location(in: metalView)
-    let menu = wm_apple_ios_context_menu()
+    var menu = wm_apple_ios_context_menu()
+    /* What is under the finger, to pick one of several or what is behind (ROUND6 TOUCH-4): the
+     * desktop's Alt-click list, for objects and, in Pose Mode, bones. */
+    if ["objectmode", "posemode"].contains(model.mode), metalView.bounds.width > 0, metalView.bounds.height > 0 {
+      let fraction = CGPoint(x: point.x / metalView.bounds.width, y: point.y / metalView.bounds.height)
+      let target = "select_menu:\(fraction.x),\(fraction.y)"
+      let pick = UIAction(title: "Select Menu…", image: UIImage(systemName: "square.stack.3d.up")) { [weak model] _ in
+        model?.send(target, .invoke)
+      }
+      let first: [UIMenuElement] = [UIMenu(options: .displayInline, children: [pick])]
+      menu = UIMenu(title: menu.title, children: first + menu.children)
+    }
     guard !menu.children.isEmpty else { return }
     ShellMenuPresenter.shared.present(menu, at: CGRect(origin: point, size: CGSize(width: 1, height: 1)),
                                       in: metalView, kind: "context menu")

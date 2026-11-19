@@ -12,12 +12,16 @@
 #if defined(WITH_APPLE_CROSSPLATFORM) && APPLE_TARGET_IOS
 
 #  include <cstring>
+#  include <fcntl.h>
 #  include <ctime>
 #  include <fmt/format.h>
 #  include <optional>
+#  include <variant>
+#  include <vector>
 #  include <string>
 
 #  include "BKE_appdir.hh"
+#  include "BKE_blender_version.h"
 #  include "BKE_context.hh"
 #  include "BKE_global.hh"
 #  include "BKE_image.hh"
@@ -27,6 +31,7 @@
 #  include "BKE_report.hh"
 #  include "BLI_fileops.hh"
 #  include "BLI_fileops_types.hh"
+#  include "BLI_filereader.hh"
 #  include "BLI_listbase.hh"
 #  include "BLI_listbase_iterator.hh"
 #  include "BLI_math_matrix.hh"
@@ -35,6 +40,9 @@
 #  include "BLI_path_utils.hh"
 #  include "BLI_string.hh"
 #  include "BLI_string_ref.hh"
+#  include "BLT_translation.hh"
+#  include "BLO_core_blend_header.hh"
+#  include "BLO_core_file_reader.hh"
 #  include "DEG_depsgraph_query.hh"
 #  include "DNA_image_types.h"
 #  include "DNA_object_types.h"
@@ -53,6 +61,7 @@
 #  include "RNA_access.hh"
 #  include "WM_api.hh"
 #  include "WM_apple_ios.hh"
+#  include "WM_document_command.hh"
 #  include "WM_native_interface.hh"
 #  include "WM_native_ui.hh"
 #  include "WM_types.hh"
@@ -198,20 +207,86 @@ bool wm_apple_ios_autosave_location(const char *blendfile_path, char filepath[FI
   return true;
 }
 
+/**
+ * Beside each auto-save, the size and date the document's file had when it was written (ROUND6
+ * SAFE-5): an auto-save belongs to that file only, not to another file put at the same path.
+ */
+static std::string autosave_source_path(const char *autosave)
+{
+  return std::string(autosave) + ".source";
+}
+
+void wm_apple_ios_autosave_written(const char *blendfile_path, const char *autosave)
+{
+  BLI_stat_t file_stat;
+  FILE *file = BLI_fopen(autosave_source_path(autosave).c_str(), "w");
+  if (file == nullptr) {
+    return;
+  }
+  if (blendfile_path && blendfile_path[0] && BLI_stat(blendfile_path, &file_stat) == 0) {
+    fprintf(file, "%lld %lld\n", (long long)file_stat.st_size, (long long)file_stat.st_mtime);
+  }
+  fclose(file);
+}
+
 void wm_apple_ios_autosave_remove(const char *blendfile_path)
 {
   char filepath[FILE_MAX];
   if (wm_apple_ios_autosave_location(blendfile_path, filepath) && BLI_exists(filepath)) {
     BLI_delete(filepath, false, false);
   }
+  BLI_delete(autosave_source_path(filepath).c_str(), false, false);
+}
+
+bool wm_apple_ios_autosave_set_aside(const char *blendfile_path, const char *why)
+{
+  char autosave[FILE_MAX];
+  if (!wm_apple_ios_autosave_location(blendfile_path, autosave) || !BLI_exists(autosave)) {
+    return false;
+  }
+  /* Renamed, not deleted: listed by the documents as Recovered Work, and no longer continued
+   * from when the document opens (ROUND6 SAFE-5, decision R6-4). */
+  const std::time_t now = std::time(nullptr);
+  std::tm local = {};
+  localtime_r(&now, &local);
+  char stamp[32];
+  std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &local);
+  std::string aside(autosave);
+  aside.replace(aside.size() - strlen("_autosave.blend"),
+                strlen("_autosave.blend"),
+                std::string("_recovered_") + stamp + ".blend");
+  const bool moved = BLI_rename_overwrite(autosave, aside.c_str()) == 0;
+  BLI_delete(autosave_source_path(autosave).c_str(), false, false);
+  WM_native_ui_session_log(
+      "document",
+      fmt::format("auto-save {} ({}): {}", moved ? "set aside" : "could not be set aside", why,
+                  BLI_path_basename(aside.c_str()))
+          .c_str());
+  return moved;
 }
 
 bool wm_apple_ios_autosave_newer(const char *filepath, char r_autosave[FILE_MAX])
 {
   BLI_stat_t autosave_stat, file_stat;
-  return wm_apple_ios_autosave_location(filepath, r_autosave) &&
-         BLI_stat(r_autosave, &autosave_stat) == 0 && BLI_stat(filepath, &file_stat) == 0 &&
-         autosave_stat.st_mtime > file_stat.st_mtime;
+  if (!(wm_apple_ios_autosave_location(filepath, r_autosave) &&
+        BLI_stat(r_autosave, &autosave_stat) == 0 && BLI_stat(filepath, &file_stat) == 0 &&
+        autosave_stat.st_mtime > file_stat.st_mtime))
+  {
+    return false;
+  }
+  /* The file it was written beside must still be there, unchanged: a file put at the same path
+   * since (restored on a Mac, replaced in Files) is not overwritten with an old auto-save. */
+  if (FILE *source = BLI_fopen(autosave_source_path(r_autosave).c_str(), "r")) {
+    long long size = -1, mtime = -1;
+    const int read = fscanf(source, "%lld %lld", &size, &mtime);
+    fclose(source);
+    if (read == 2 && (size != (long long)file_stat.st_size || mtime != (long long)file_stat.st_mtime))
+    {
+      wm_apple_ios_autosave_set_aside(filepath, "the file was replaced since it was written");
+      return false;
+    }
+  }
+  return true;
 }
 
 bool wm_apple_ios_file_write(bContext *C,
@@ -251,7 +326,8 @@ bool wm_apple_ios_file_write(bContext *C,
   return write.success;
 }
 
-/** Auto-saves of documents left alone for a month are not worth keeping. */
+/** Auto-saves of documents left alone for a month are not worth keeping, nor recovered work set
+ * aside a month ago; each is named in the log. */
 static void wm_autosave_prune()
 {
   const std::optional<std::string> folder = BKE_appdir_folder_id(BLENDER_USER_DATAFILES,
@@ -263,10 +339,17 @@ static void wm_autosave_prune()
   const uint count = BLI_filelist_dir_contents(folder->c_str(), &entries);
   const int64_t month_ago = int64_t(time(nullptr)) - 30 * 24 * 60 * 60;
   for (uint i = 0; i < count; i++) {
-    if (!S_ISDIR(entries[i].type) && StringRef(entries[i].relname).endswith("_autosave.blend") &&
-        entries[i].s.st_mtime < month_ago)
+    const StringRef name = entries[i].relname;
+    if (!S_ISDIR(entries[i].type) &&
+        (name.endswith("_autosave.blend") || name.find("_recovered_") != StringRef::not_found) &&
+        name.endswith(".blend") && entries[i].s.st_mtime < month_ago)
     {
       BLI_delete(entries[i].path, false, false);
+      BLI_delete(autosave_source_path(entries[i].path).c_str(), false, false);
+      WM_native_ui_session_log("document",
+                               fmt::format("auto-save older than 30 days removed: {}",
+                                           entries[i].relname)
+                                   .c_str());
     }
   }
   BLI_filelist_free(entries, count);
@@ -298,7 +381,10 @@ void WM_apple_ios_autosave_now(bContext *C)
  * Run an operator on the first window, as when the system opens a file, see
  * #GHOST_kEventOpenMainFile. Documents are opened and created from outside Blender's event loop.
  */
-static bool wm_document_operator(bContext *C, const char *idname, PointerRNA *props)
+static bool wm_document_operator(bContext *C,
+                                 const char *idname,
+                                 PointerRNA *props,
+                                 ReportList *reports)
 {
   wmWindowManager *wm = CTX_wm_manager(C);
   wmWindow *win = wm ? static_cast<wmWindow *>(wm->windows.first_) : nullptr;
@@ -307,10 +393,92 @@ static bool wm_document_operator(bContext *C, const char *idname, PointerRNA *pr
   }
   wmWindow *win_prev = CTX_wm_window(C);
   CTX_wm_window_set(C, win);
-  const wmOperatorStatus status = WM_operator_name_call_ptr(
-      C, WM_operatortype_find(idname, false), wm::OpCallContext::ExecDefault, props, nullptr);
+  /* Its reports kept, so what Blender says about a file it could not open reaches the person
+   * (ROUND6 SAFE-2). */
+  const wmOperatorStatus status = WM_operator_call_py(
+      C, WM_operatortype_find(idname, false), wm::OpCallContext::ExecDefault, props, reports, false);
   CTX_wm_window_set(C, win_prev);
   return status & OPERATOR_FINISHED;
+}
+
+/**
+ * The Blender version that wrote the file at \a filepath, from its header (compressed or not),
+ * or 0. For a document that continued from its auto-save, which this Blender wrote: the file's
+ * own version is what decides whether it may be written over.
+ */
+static int blend_file_version(const char *filepath)
+{
+  const int filedes = BLI_open(filepath, O_BINARY | O_RDONLY, 0);
+  if (filedes == -1) {
+    return 0;
+  }
+  FileReader *file = BLO_file_reader_uncompressed_from_descriptor(filedes);
+  if (file == nullptr) {
+    return 0;
+  }
+  const BlenderHeaderVariant header = BLO_readfile_blender_header_decode(file);
+  file->close(file);
+  if (const BlenderHeader *blender = std::get_if<BlenderHeader>(&header)) {
+    return blender->file_version;
+  }
+  return 0;
+}
+
+/**
+ * Why the open document must not be written before the person answers (ROUND6 SAFE-2, decision
+ * R6-2): each of what Blender's Save asks about before overwriting, see
+ * #BKE_main_needs_overwrite_confirm, which the document's direct write never runs. A flag added
+ * there needs its words here (`tests/ios/test_document_safety.py`).
+ */
+static void document_hold(const Main *bmain, const char *filepath, wmDocumentOpened &r_opened)
+{
+  std::vector<std::string> titles, reasons;
+  /* A document that continued from its auto-save was loaded from a file this Blender wrote: the
+   * document's own file says whether it came from a newer Blender. */
+  int writer_version = bmain->versionfile;
+  int writer_subversion = bmain->subversionfile;
+  bool newer = bmain->has_forward_compatibility_issues;
+  if (r_opened.recovered) {
+    const int file_version = blend_file_version(filepath);
+    if (file_version > BLENDER_FILE_VERSION) {
+      newer = true;
+      writer_version = file_version;
+      writer_subversion = -1;
+    }
+  }
+  if (newer) {
+    char version[16];
+    BKE_blender_version_blendfile_string_from_values(
+        version,
+        sizeof(version),
+        short(writer_version),
+        short(writer_version == BLENDER_FILE_VERSION ? writer_subversion : -1));
+    titles.push_back(fmt::format("Saved by a newer Blender ({})", version));
+    reasons.push_back(
+        fmt::format("This file was saved by a newer Blender ({}). Saving it here can lose what "
+                    "this version does not know.",
+                    version));
+  }
+  if (bmain->is_asset_edit_file) {
+    titles.push_back("Managed by the asset system");
+    reasons.push_back(
+        "This file is managed by Blender's asset system. It can only be saved as a new, regular "
+        "file.");
+    r_opened.hold_copy_only = true;
+  }
+  if (bmain->colorspace.is_missing_opencolorio_config) {
+    titles.push_back("Color spaces changed");
+    reasons.push_back(
+        "Displays, views or color spaces in this file were missing and have been changed. Saving "
+        "it here can lose them.");
+  }
+  if (titles.empty()) {
+    return;
+  }
+  r_opened.hold_title = titles.front();
+  for (const std::string &reason : reasons) {
+    r_opened.hold_reason += (r_opened.hold_reason.empty() ? "" : "\n\n") + reason;
+  }
 }
 
 /**
@@ -323,17 +491,75 @@ static bool wm_document_operator(bContext *C, const char *idname, PointerRNA *pr
  */
 static uint64_t document_read = UINT64_MAX;
 static std::string document_path;
+/** The next open of the document runs its scripts: Allow Execution's reload (ROUND6 SAFE-3). */
+static bool document_open_with_scripts = false;
 
 bool WM_apple_ios_document_is_loaded()
 {
-  return document_read != UINT64_MAX && document_read == WM_file_read_count();
+  if (document_read == UINT64_MAX) {
+    return false;
+  }
+  if (document_read == WM_file_read_count()) {
+    return true;
+  }
+  /* Blender read the document's own file again by itself, through an operator's `exec` (a
+   * script's `revert_mainfile()`, `open_mainfile()` of the same path): what is loaded is the
+   * document's, so it is adopted, not refused as another file (ROUND6 SAFE-3). Another path is
+   * still refused. */
+  if (!document_path.empty() && G_MAIN &&
+      BLI_path_cmp(BKE_main_blendfile_path(G_MAIN), document_path.c_str()) == 0)
+  {
+    document_read = WM_file_read_count();
+    WM_native_ui_session_log("document", "Blender read the document's own file again: adopted");
+    return true;
+  }
+  return false;
+}
+
+void WM_apple_ios_document_set_aside(bContext *C, const char *why)
+{
+  if (document_path.empty()) {
+    return;
+  }
+  /* The work as it is now goes into the auto-save first, so what is set aside is all of it. */
+  wmWindowManager *wm = CTX_wm_manager(C);
+  Main *bmain = CTX_data_main(C);
+  if (wm && bmain && WM_apple_ios_document_is_loaded() && (!wm->file_saved || bmain->recovered)) {
+    WM_autosave_write(wm, bmain);
+  }
+  wm_apple_ios_autosave_set_aside(document_path.c_str(), why);
+}
+
+void WM_apple_ios_factory_preferences(bContext *C)
+{
+  WM_native_ui_session_log("launch", "factory preferences, add-ons off, for this session");
+  WM_operator_name_call(
+      C, "WM_OT_read_factory_userpref", wm::OpCallContext::ExecDefault, nullptr, nullptr);
+}
+
+bool WM_apple_ios_document_reload_with_scripts(bContext *C)
+{
+  if (G.background || document_path.empty() || !WM_apple_ios_document_is_loaded()) {
+    return false;
+  }
+  /* The work since the document was saved, and recovered work, goes into Blender's auto-save
+   * first: the reopen continues from it, see #wm_apple_ios_autosave_newer. Reading the file
+   * itself, as Blender's own reload does, would drop it. */
+  wmWindowManager *wm = CTX_wm_manager(C);
+  Main *bmain = CTX_data_main(C);
+  if (wm && bmain && (!wm->file_saved || bmain->recovered)) {
+    WM_autosave_write(wm, bmain);
+  }
+  document_open_with_scripts = true;
+  return WM_apple_ios_document_command(C, wmDocumentCommand::Reload, "");
 }
 
 bool WM_apple_ios_document_open(bContext *C,
                                 const char *filepath,
                                 const bool template_document,
-                                bool *r_recovered)
+                                wmDocumentOpened &r_opened)
 {
+  r_opened = {};
   /* A document that failed to open has loaded nothing of its own. */
   document_read = UINT64_MAX;
   document_path.clear();
@@ -343,29 +569,93 @@ bool WM_apple_ios_document_open(bContext *C,
   if (template_document) {
     RNA_boolean_set(&props, "use_scripts", false);
   }
-  const bool success = wm_document_operator(C, "WM_OT_open_mainfile", &props);
+  else if (document_open_with_scripts) {
+    RNA_boolean_set(&props, "use_scripts", true);
+  }
+  document_open_with_scripts = false;
+  ReportList reports;
+  BKE_reports_init(&reports, RPT_STORE);
+  const bool success = wm_document_operator(C, "WM_OT_open_mainfile", &props, &reports);
   WM_operator_properties_free(&props);
+  if (!success) {
+    /* Blender's own words, for the launcher to show (ROUND6 SAFE-2, F5). */
+    std::string error;
+    for (const Report &report : reports.list) {
+      if (report.type >= RPT_ERROR && report.message && report.message[0]) {
+        error = report.message;
+        break;
+      }
+    }
+    r_opened.error = error.empty() ? std::string("The file could not be read.") : error;
+  }
+  else {
+    /* What a file loaded with warnings says, as Blender's status bar would. */
+    for (const Report &report : reports.list) {
+      if (report.type >= RPT_WARNING && report.message) {
+        WM_native_ui_session_log("document", fmt::format("open: {}", report.message).c_str());
+      }
+    }
+  }
+  /* Shown as Blender shows an operator's reports. */
+  if (wmWindowManager *wm = CTX_wm_manager(C)) {
+    WM_reports_from_reports_move(wm, &reports);
+  }
+  BKE_reports_free(&reports);
   /* Opening continues from the auto-save when it is newer, see #wm_apple_ios_autosave_newer. */
-  *r_recovered = success && CTX_data_main(C)->recovered;
+  r_opened.recovered = success && CTX_data_main(C)->recovered;
+  if (r_opened.recovered) {
+    char autosave[FILE_MAX];
+    BLI_stat_t autosave_stat;
+    if (wm_apple_ios_autosave_location(filepath, autosave) && BLI_stat(autosave, &autosave_stat) == 0) {
+      r_opened.recovered_time = int64_t(autosave_stat.st_mtime);
+    }
+  }
   if (success) {
     document_read = WM_file_read_count();
-    document_path = filepath;
+    /* As Blender holds it, to know a later read of the same file, see
+     * #WM_apple_ios_document_is_loaded. */
+    document_path = BKE_main_blendfile_path(CTX_data_main(C));
+    document_hold(CTX_data_main(C), filepath, r_opened);
   }
   WM_native_ui_session_log(
       "document",
-      fmt::format("{} {}{}",
+      fmt::format("{} {}{}{}",
                   success ? "opened" : "could not open",
                   BLI_path_basename(filepath),
-                  *r_recovered ? " (from its newer auto-save)" : "")
+                  r_opened.recovered ? " (from its newer auto-save)" : "",
+                  success ? (r_opened.hold_title.empty() ? "" : ", held: " + r_opened.hold_title) :
+                            ": " + r_opened.error)
           .c_str());
   return success;
 }
 
 /**
- * Write the open file for a document, with its preview: in the window, as saving from Blender
- * does, which a preview of the 3D View or the scene's camera needs.
+ * The reason Blender gave for a write it could not make: its first error, else its first warning.
+ * Blender's own words, which the document shows; never dropped unread (ROUND6 SAFE-1).
  */
-static bool wm_document_write(bContext *C, const char *filepath, const bool preview)
+static std::string write_reason(const ReportList &reports)
+{
+  std::string warning;
+  for (const Report &report : reports.list) {
+    if (report.type >= RPT_ERROR && report.message && report.message[0]) {
+      return report.message;
+    }
+    if (report.type >= RPT_WARNING && warning.empty() && report.message) {
+      warning = report.message;
+    }
+  }
+  return warning.empty() ? std::string(RPT_("The file could not be written.")) : warning;
+}
+
+/**
+ * Write the open file for a document, with its preview: in the window, as saving from Blender
+ * does, which a preview of the 3D View or the scene's camera needs. `r_error`: why it was not
+ * written, in Blender's words.
+ */
+static bool wm_document_write(bContext *C,
+                              const char *filepath,
+                              const bool preview,
+                              std::string &r_error)
 {
   wmWindowManager *wm = CTX_wm_manager(C);
   wmWindow *win = wm ? static_cast<wmWindow *>(wm->windows.first_) : nullptr;
@@ -399,26 +689,31 @@ static bool wm_document_write(bContext *C, const char *filepath, const bool prev
       C, filepath, G.fileflags, BLO_WRITE_PATH_REMAP_NONE, true, &reports);
   U.file_preview_type = preview_type;
   preview_frame_all = false;
+  r_error = success ? std::string() : write_reason(reports);
   BKE_reports_free(&reports);
   CTX_wm_window_set(C, win_prev);
+  if (!success) {
+    WM_native_ui_session_log(
+        "document",
+        fmt::format("could not write {}: {}", BLI_path_basename(filepath), r_error).c_str());
+  }
   return success;
 }
 
-bool WM_apple_ios_document_write(bContext *C,
-                                 const char *filepath,
-                                 const bool preview,
-                                 const bool when_idle,
-                                 bool *r_refused)
+wmDocumentWrite WM_apple_ios_document_write(bContext *C,
+                                            const char *filepath,
+                                            const bool preview,
+                                            const bool when_idle,
+                                            std::string &r_error)
 {
-  *r_refused = false;
+  r_error.clear();
   /* The backstop (ROUND5 9D.1, decision 62): Blender has loaded another file since the document
    * opened. Writing would replace the document with it, so nothing is written; the document says
    * so and offers to save a copy of what is loaded. */
   if (!WM_apple_ios_document_is_loaded()) {
-    *r_refused = true;
     WM_native_ui_session_log("document",
                              "write refused: the loaded file is not this document");
-    return false;
+    return wmDocumentWrite::Refused;
   }
   /* Saving along the way waits for a stroke or other modal operator to finish, as Blender's
    * auto-save does: its data is not in a state to write until then. */
@@ -429,7 +724,7 @@ bool WM_apple_ios_document_write(bContext *C,
           if (handler.type == WM_HANDLER_TYPE_OP &&
               reinterpret_cast<wmEventHandler_Op &>(handler).op)
           {
-            return false;
+            return wmDocumentWrite::Deferred;
           }
         }
       }
@@ -437,9 +732,8 @@ bool WM_apple_ios_document_write(bContext *C,
   }
   /* A copy for iOS to move into place: paths stay relative to the document, and the file being
    * replaced keeps no `.blend1` backup, iOS keeps versions of documents itself. */
-  const bool success = wm_document_write(C, filepath, preview);
-  if (!success) {
-    return false;
+  if (!wm_document_write(C, filepath, preview, r_error)) {
+    return wmDocumentWrite::Failed;
   }
   /* The document is saved, as when saving it in Blender. */
   wm_apple_ios_autosave_remove(BKE_main_blendfile_path_from_global());
@@ -449,12 +743,12 @@ bool WM_apple_ios_document_write(bContext *C,
     wm_autosave_timer_begin(wm);
     wm->autosave_scheduled = false;
   }
-  return true;
+  return wmDocumentWrite::Written;
 }
 
-bool WM_apple_ios_document_copy_write(bContext *C, const char *filepath)
+bool WM_apple_ios_document_copy_write(bContext *C, const char *filepath, std::string &r_error)
 {
-  const bool success = wm_document_write(C, filepath, true);
+  const bool success = wm_document_write(C, filepath, true, r_error);
   WM_native_ui_session_log(
       "document",
       fmt::format("{} {}", success ? "copy written" : "copy could not be written",
@@ -478,6 +772,10 @@ static const char *document_command_name(const wmDocumentCommand command)
       return "save as";
     case wmDocumentCommand::Quit:
       return "quit";
+    case wmDocumentCommand::Reload:
+      return "reload with scripts";
+    case wmDocumentCommand::Recover:
+      return "recovered work";
   }
   return "?";
 }
@@ -498,11 +796,8 @@ bool WM_apple_ios_document_command(bContext * /*C*/,
                                            BLI_path_basename(value.c_str()) :
                                            value.c_str())
                                .c_str());
-  if (command == wmDocumentCommand::Revert && !document_path.empty()) {
-    /* What was saved, not the work since: opening the document would continue from its newer
-     * auto-save, see #wm_apple_ios_autosave_newer. */
-    wm_apple_ios_autosave_remove(document_path.c_str());
-  }
+  /* Revert asks first, in the launcher, and then sets the auto-save aside rather than deleting
+   * it, see #WM_apple_ios_document_set_aside (ROUND6 SAFE-5). */
   WM_apple_ios_launcher_document_command(command, value);
   return true;
 }
@@ -587,8 +882,9 @@ std::string WM_apple_ios_document_template_write(bContext *C,
     MEM_delete(credit);
   }
   /* Save a copy without acknowledging or clearing the open document's unsaved work. */
-  if (!wm_document_write(C, filepath, true)) {
-    return "Could not save the template.";
+  std::string write_error;
+  if (!wm_document_write(C, filepath, true, write_error)) {
+    return "Could not save the template: " + write_error;
   }
   ImBuf *image = IMB_thumb_manage(filepath, THB_LARGE, THB_SOURCE_BLEND);
   if (!image) {

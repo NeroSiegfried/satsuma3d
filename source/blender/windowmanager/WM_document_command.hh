@@ -13,6 +13,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 namespace blender {
 
@@ -35,6 +36,48 @@ enum class wmDocumentCommand : int8_t {
   SaveAs,
   /** The document saved and closed, back to the documents. Never an exit. */
   Quit,
+  /**
+   * The document again with its scripts allowed, keeping the work since it was saved: the trust
+   * prompt's Allow Execution, which reloads the file (ROUND6 SAFE-3). Blender's auto-save is
+   * written first, so the document continues from it.
+   */
+  Reload,
+  /** Recovered Work: the auto-saves Blender kept, listed by the documents (ROUND6 SAFE-5). */
+  Recover,
+};
+
+/**
+ * How a document's write ended (ROUND6 SAFE-1): every way is said to the person, none of them is
+ * dropped. A write that was put off is not a failure.
+ */
+enum class wmDocumentWrite : int8_t {
+  /** The file was written. */
+  Written,
+  /** Nothing was written: Blender has another file loaded than the document (ROUND5 9D.1). */
+  Refused,
+  /** Not now: a stroke or other modal operator is running, and saving along the way waits. */
+  Deferred,
+  /** Blender could not write the file; its reason comes with it. */
+  Failed,
+};
+
+/** What opening a document found (ROUND6 SAFE-2). */
+struct wmDocumentOpened {
+  /** The document's auto-save was newer and opened instead: work it has yet to save. */
+  bool recovered = false;
+  /** When that auto-save was written (seconds since 1970), for "Work from 14:32 was recovered". */
+  int64_t recovered_time = 0;
+  /**
+   * Why the document is not written until the person answers once: what Blender's Save asks
+   * before overwriting, see #BKE_main_needs_overwrite_confirm. Empty when nothing. `hold_title`
+   * is the header's short line, `hold_reason` the question's text.
+   */
+  std::string hold_title;
+  std::string hold_reason;
+  /** Only a new file may be written (an asset system file). */
+  bool hold_copy_only = false;
+  /** Why it could not be opened, in Blender's words. */
+  std::string error;
 };
 
 }  // namespace blender

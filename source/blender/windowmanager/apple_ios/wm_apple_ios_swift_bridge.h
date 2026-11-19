@@ -78,6 +78,14 @@ bool wm_apple_ios_window_navigation_drawn(void *_Nullable window,
  * moves, 2 lifts, 3 is cancelled, at \a point in the window's points. False when, as it lands,
  * the point is not interface or the gate is closed. */
 bool wm_apple_ios_window_script_touch(void *_Nullable window, int phase, CGPoint point);
+/** A check script's finger tap on the view where fingers move it (ROUND6 TOUCH-1). */
+bool wm_apple_ios_window_script_view_tap(void *_Nullable window, CGPoint point);
+/** The shell's hold on the view took the touch for its menu: the finger presses nothing more
+ * (ROUND6 TOUCH-2). */
+void wm_apple_ios_window_hold_took_touch(void *_Nullable window);
+/** A check script's finger on the tool (ROUND6 TOUCH-2): \a phase 0 lands, 1 moves, 2 lifts, 3 a
+ * second finger lands. */
+bool wm_apple_ios_window_script_tool_finger(void *_Nullable window, int phase, CGPoint point);
 /** Where a check script finds a place to touch (ROUND5 13B): the centre of the region \a where
  * (`TOPBAR HEADER`, `PROPERTIES WINDOW`) with \a button_type -1, or of its first (\a last: last)
  * button of that `ButtonType`, in the window's points. False when there is none. */
@@ -103,6 +111,17 @@ void wm_apple_ios_new_document(UIViewController *_Nonnull presenter);
 /** Save As (ROUND5 9D.2): the document saved and a copy exported, or Save a Copy of what is
  * loaded when it is not the document's, see `wm_apple_ios_blend_document.mm`. */
 void wm_apple_ios_save_document_as(UIViewController *_Nullable presenter);
+/** The document's file as it is now, for Share (ROUND6 SAFE-1): saved in place, or a fresh copy
+ * of what is loaded when that cannot be written; nil after an alert saying why. */
+void wm_apple_ios_share_document_file(UIViewController *_Nullable presenter,
+                                      void (^_Nonnull done)(NSURL *_Nullable url));
+/** What the header says about the open document while it is not saved, or nil (ROUND6 SAFE-1,
+ * SAFE-2); tapping it says why again, with what can be done. */
+NSString *_Nullable wm_apple_ios_document_status(void);
+/** File › Restore Version from Opening (ROUND6 SAFE-5): asks, then goes back to the file as it
+ * was when the document opened. */
+void wm_apple_ios_restore_opening_version(void);
+void wm_apple_ios_document_status_tapped(void);
 /** A check launch's `document …` snapshot step (ROUND5 9D.5). */
 void wm_apple_ios_document_check(NSString *_Nonnull step,
                                  void (^_Nonnull done)(NSString *_Nonnull answer));

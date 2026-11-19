@@ -24,6 +24,7 @@
 #include "BKE_library.hh"
 #include "BKE_lib_id.hh"
 #include "BKE_main.hh"
+#include "BKE_object.hh"
 #include "BKE_packedFile.hh"
 #include "BKE_paint.hh"
 #include "BKE_preferences.h"
@@ -519,6 +520,40 @@ wmOperator *bridge_repeatable_operator(bContext *C)
   return nullptr;
 }
 
+
+}  // namespace
+
+bool WM_native_ui_is_undo_command(const std::string_view idname)
+{
+  return ELEM(idname, "ED_OT_undo", "ED_OT_redo", "ED_OT_undo_history");
+}
+
+std::string WM_native_ui_undo_refusal(bContext *C)
+{
+  wmWindowManager *wm = CTX_wm_manager(C);
+  if (wm == nullptr) {
+    return "";
+  }
+  for (wmWindow &win : wm->windows) {
+    for (wmEventHandler &handler : win.runtime->modalhandlers) {
+      if (handler.type != WM_HANDLER_TYPE_OP) {
+        continue;
+      }
+      const wmEventHandler_Op &op_handler = reinterpret_cast<wmEventHandler_Op &>(handler);
+      if (op_handler.is_fileselect || op_handler.op == nullptr) {
+        continue;
+      }
+      const std::string text = fmt::format(
+          fmt::runtime(IFACE_("Finish or cancel {} first")),
+          WM_operatortype_name(op_handler.op->type, op_handler.op->ptr));
+      WM_native_ui_notice(RPT_WARNING, text.c_str());
+      return text;
+    }
+  }
+  return "";
+}
+
+namespace {
 
 bool bridge_undo_available(bContext *C, const char *op_name = "ED_OT_undo")
 {
@@ -2564,6 +2599,16 @@ void bridge_transform_build(const Scene *scene,
   if (!scene || !scene->toolsettings) {
     return;
   }
+  /* The modes whose header has Transform Orientation and Pivot Point, as `draw_xform_template`
+   * decides: Object Mode, the edit modes, Pose Mode and Weight Paint on a posed armature. The shell
+   * shows its row of transform settings by this, not by mode names of its own (R6 E5). */
+  if (mode == CTX_MODE_OBJECT || mode <= CTX_MODE_EDIT_POINTCLOUD || mode == CTX_MODE_POSE ||
+      (mode == CTX_MODE_PAINT_WEIGHT && ob && BKE_object_pose_armature_get(ob)))
+  {
+    builder.add(top, "transform_settings", [](ViewBuffer &buffer, NodeFields & /*fields*/) {
+      return bridge_data(buffer, true);
+    });
+  }
   const ToolSettings *settings = scene->toolsettings;
   const auto choice = [&](const char *key,
                           const char *label,
@@ -3445,6 +3490,35 @@ views::CommandResult bridge_toolbar_view_command(bContext *C,
   if (set && StringRef(target).startswith("viewport:")) {
     return setting("viewport_toggle", std::string(target.substr(9)));
   }
+  if (invoke && StringRef(target).startswith("select_menu:")) {
+    /* The long-press menu's Select Menu… (ROUND6 TOUCH-4, finding E2): the objects or bones under
+     * the point, as Alt-click lists them on the desktop. The point is given as fractions of the
+     * window, from the top left. */
+    float fraction[2];
+    if (sscanf(std::string(target.substr(12)).c_str(), "%f,%f", &fraction[0], &fraction[1]) != 2) {
+      r_error = "Not a point";
+      return views::CommandResult::Failed;
+    }
+    wmWindow *win = CTX_wm_window(C);
+    const BridgeContextStore context_store = bridge_context_push_view3d(C);
+    ARegion *region = CTX_wm_region(C);
+    wmOperatorType *ot = WM_operatortype_find("VIEW3D_OT_select", false);
+    if (win == nullptr || region == nullptr || ot == nullptr) {
+      bridge_context_pop(C, context_store);
+      r_error = "No 3D View";
+      return views::CommandResult::Failed;
+    }
+    const int location[2] = {
+        int(fraction[0] * WM_window_native_pixel_x(win)) - region->winrct.xmin,
+        int((1.0f - fraction[1]) * WM_window_native_pixel_y(win)) - region->winrct.ymin};
+    PointerRNA props = WM_operator_properties_create_ptr(ot);
+    RNA_boolean_set(&props, "enumerate", true);
+    RNA_int_set_array(&props, "location", location);
+    WM_operator_name_call_ptr(C, ot, wm::OpCallContext::ExecRegionWin, &props, nullptr);
+    WM_operator_properties_free(&props);
+    bridge_context_pop(C, context_store);
+    return views::CommandResult::Done;
+  }
   if (invoke && target == "repeat") {
     if (bridge_repeatable_operator(C) == nullptr) {
       r_error = "Nothing to repeat";
@@ -3456,6 +3530,10 @@ views::CommandResult bridge_toolbar_view_command(bContext *C,
   }
   if (invoke && ELEM(target, "undo", "redo")) {
     const char *op_name = target == "undo" ? "ED_OT_undo" : "ED_OT_redo";
+    if (std::string refusal = WM_native_ui_undo_refusal(C); !refusal.empty()) {
+      r_error = refusal;
+      return views::CommandResult::Failed;
+    }
     if (!bridge_undo_available(C, op_name)) {
       r_error = "Nothing to " + std::string(target);
       return views::CommandResult::Failed;
@@ -3506,6 +3584,9 @@ bool bridge_toolbar_view_live(const views::protocol::Command &command)
   return ELEM(target, "orientation", "pivot", "snap", "proportional", "mirror", "mirror_topology") ||
          ELEM(target, "snap_on", "snap_element", "proportional_on", "proportional_falloff", "automerge") ||
          target == "direction" || target.startswith("brush:") || target.startswith("axis:") ||
+         /* Undo and Redo answer at once, refused while an operation waits (ROUND6 TOUCH-3), never
+          * held back to run after it, undoing something else. */
+         ELEM(target, "undo", "redo") ||
          /* The waiting operation's own keys are for it: held back until it ends, they never
           * reach it (the knife's Undo and Escape did nothing). */
          target.startswith("modalkey:");
@@ -4983,14 +5064,18 @@ struct BridgeNotice {
   std::string text;
   std::string button;
 };
-static Vector<BridgeNotice> bridge_notices;
+/* A standard vector: it outlives Blender's allocator, freed as the process ends. More than four
+ * notices left at quitting were freed after the allocator, which crashed (found by ROUND6
+ * TOUCH-3's harness). */
+static std::vector<BridgeNotice> bridge_notices;
 static int bridge_notice_number = 0;
 static double bridge_notice_time = 0.0;
 
 /**
  * The session's log is buffered: a line per write would dirty a page of flash each time, which
- * iOS counts against the app. Written at most every ten seconds, and at once for anything that
- * is not an operator or a report, when the app goes to the background, and at exit.
+ * iOS counts against the app. Operators and reports are written at most once a second (the
+ * commands just before an unexpected end must be on disk, ROUND6 SAFE-4), anything else at once,
+ * and all of it when the app goes to the background and at exit.
  */
 struct SessionLog {
   std::mutex mutex;
@@ -5025,6 +5110,29 @@ static void session_log_close_run(SessionLog &log)
   log.last_key.clear();
 }
 
+/** How long an operator's or a report's line may wait to be written, in seconds. */
+static constexpr double session_log_delay = 1.0;
+
+/**
+ * Where the log is. On iOS in Application Support (`Logs/platypus-session.log`), which iOS keeps:
+ * the temporary folder may be emptied, and a log is most needed after the app ended unexpectedly
+ * (ROUND6 SAFE-4). Elsewhere in Blender's temporary folder.
+ */
+static void session_log_path(char *path, const size_t path_size)
+{
+#if defined(WITH_APPLE_CROSSPLATFORM) && APPLE_TARGET_IOS
+  if (const char *home = BLI_getenv("HOME")) {
+    char folder[FILE_MAX];
+    BLI_path_join(folder, sizeof(folder), home, "Library", "Application Support", "Logs");
+    if (BLI_dir_create_recursive(folder)) {
+      BLI_path_join(path, path_size, folder, "platypus-session.log");
+      return;
+    }
+  }
+#endif
+  BLI_path_join(path, path_size, BKE_tempdir_base(), "platypus-session.log");
+}
+
 static void session_log_write(SessionLog &log)
 {
   session_log_close_run(log);
@@ -5033,7 +5141,7 @@ static void session_log_write(SessionLog &log)
     return;
   }
   char path[FILE_MAX];
-  BLI_path_join(path, sizeof(path), BKE_tempdir_base(), "platypus-session.log");
+  session_log_path(path, sizeof(path));
   /* Start again once it is large; the one before is kept beside it. */
   if (BLI_exists(path) && BLI_file_size(path) > 1024 * 1024) {
     const std::string previous = std::string(path) + ".1";
@@ -5079,7 +5187,7 @@ void WM_native_ui_session_log(const char *kind, const char *text)
     log.last_key = key;
   }
   const bool routine = STREQ(kind, "op") || STREQ(kind, "info");
-  if (!routine || BLI_time_now_seconds() - log.last_write > 10.0) {
+  if (!routine || BLI_time_now_seconds() - log.last_write > session_log_delay) {
     session_log_write(log);
   }
 }
@@ -5094,7 +5202,7 @@ void WM_native_ui_session_log_flush(const bool force)
   if (!lock.owns_lock() || log.lines.empty()) {
     return;
   }
-  if (force || BLI_time_now_seconds() - log.last_write > 10.0) {
+  if (force || BLI_time_now_seconds() - log.last_write > session_log_delay) {
     session_log_write(log);
   }
 }
@@ -5120,7 +5228,7 @@ extern "C" bool WM_native_ui_session_log_file(char *path, const size_t path_size
     std::scoped_lock lock(log.mutex);
     session_log_write(log);
   }
-  BLI_path_join(path, path_size, BKE_tempdir_base(), "platypus-session.log");
+  session_log_path(path, path_size);
   return BLI_exists(path);
 }
 
@@ -5143,15 +5251,15 @@ void WM_native_ui_notice(const int level, const char *text, const char *button)
   }
   /* What an operator reports can arrive twice, from its popup and from the log: said once. */
   const double now = BLI_time_now_seconds();
-  if (!bridge_notices.is_empty() && bridge_notices.last().text == text &&
+  if (!bridge_notices.empty() && bridge_notices.back().text == text &&
       now - bridge_notice_time < 1.0)
   {
     return;
   }
   bridge_notice_time = now;
-  bridge_notices.append({++bridge_notice_number, level, text, button ? button : ""});
+  bridge_notices.push_back({++bridge_notice_number, level, text, button ? button : ""});
   if (bridge_notices.size() > 6) {
-    bridge_notices.remove(0);
+    bridge_notices.erase(bridge_notices.begin());
   }
   wm::native_ui::view_type_dirty("toolbar");
   WM_native_ui_session_log(level >= RPT_WARNING ? "warning" : "info", text);
@@ -5679,14 +5787,8 @@ void bridge_apply_viewport_preferences(bContext *C)
 
   bool refresh_gizmo_map = bridge_gizmo_refresh_pending;
 
-  /* Keep taps (including Pencil jitter) on Blender's click-selection path, which
-   * also sets the active object. Real tool drags start after a small movement,
-   * with no hold delay; pressure strokes still receive every motion event. */
-  U.drag_threshold_mouse = 3;
-  U.drag_threshold_tablet = 3;
-  U.drag_threshold = 0;
-  U.move_threshold = 0;
-  U.flag &= ~USER_TOOLTIPS;
+  /* The person's click, drag and motion thresholds and tooltips are theirs: a finger's distances
+   * are chosen where its events are made, in points (ROUND6 TOUCH-4, #WM_event_drag_threshold). */
 
   if ((U.uiflag & USER_SHOW_GIZMO_NAVIGATE) == 0) {
     U.uiflag |= USER_SHOW_GIZMO_NAVIGATE;
@@ -6478,6 +6580,44 @@ struct BridgeTouchZone {
 static std::mutex bridge_touch_mutex;
 static std::vector<BridgeTouchZone> bridge_touch_zones;
 
+/**
+ * What a finger landing in a window needs to know besides the place (ROUND6 TOUCH-1, TOUCH-2): an
+ * operator is waiting there, and a gizmo other than the navigation gizmo is highlighted under
+ * Blender's cursor, which is at \a cursor (GHOST's client pixels). Noted on each pass of the loop.
+ */
+struct BridgeTouchWindow {
+  const void *ghost_window = nullptr;
+  bool modal = false;
+  bool gizmo = false;
+  int cursor[2] = {0, 0};
+};
+static std::vector<BridgeTouchWindow> bridge_touch_windows;
+
+/** A highlighted gizmo of \a win's 3D Views that is not a navigation gizmo's: a handle a finger's
+ * drag can take. */
+static bool bridge_touch_gizmo_highlighted(wmWindow &win, const bScreen &screen)
+{
+  ED_screen_areas_iter (&win, &screen, area) {
+    if (area->spacetype != SPACE_VIEW3D) {
+      continue;
+    }
+    for (ARegion &region : area->regionbase) {
+      if (region.regiontype != RGN_TYPE_WINDOW || region.runtime == nullptr ||
+          region.runtime->gizmo_map == nullptr)
+      {
+        continue;
+      }
+      const wmGizmo *gz = wm_gizmomap_highlight_get(region.runtime->gizmo_map);
+      if (gz && gz->parent_gzgroup && gz->parent_gzgroup->type &&
+          !StringRef(gz->parent_gzgroup->type->idname).endswith("GGT_navigate"))
+      {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 static bool bridge_touch_zone_has(const BridgeTouchZone &zone, const int xy[2])
 {
   if (!BLI_rcti_isect_pt_v(&zone.rect, xy)) {
@@ -6597,8 +6737,53 @@ static void bridge_touch_zones_update(wmWindowManager *wm)
       }
     }
   }
+  std::vector<BridgeTouchWindow> windows;
+  for (wmWindow &win : wm->windows) {
+    const bScreen *screen = WM_window_get_active_screen(&win);
+    if (screen == nullptr || win.runtime->ghostwin == nullptr) {
+      continue;
+    }
+    BridgeTouchWindow state;
+    state.ghost_window = win.runtime->ghostwin;
+    for (wmEventHandler &handler : win.runtime->modalhandlers) {
+      if (handler.type == WM_HANDLER_TYPE_OP &&
+          !reinterpret_cast<wmEventHandler_Op &>(handler).is_fileselect)
+      {
+        state.modal = true;
+        break;
+      }
+    }
+    state.gizmo = bridge_touch_gizmo_highlighted(win, *screen);
+    if (win.runtime->eventstate) {
+      state.cursor[0] = win.runtime->eventstate->xy[0];
+      state.cursor[1] = win.runtime->eventstate->xy[1];
+      wm_cursor_position_to_ghost_client_coords(&win, &state.cursor[0], &state.cursor[1]);
+    }
+    windows.push_back(state);
+  }
   std::lock_guard lock(bridge_touch_mutex);
   bridge_touch_zones = std::move(zones);
+  bridge_touch_windows = std::move(windows);
+}
+
+/** The window's state as a finger lands at \a x, \a y (GHOST's client pixels), see
+ * #BridgeTouchWindow. Under #bridge_touch_mutex. */
+static void bridge_touch_window_answer(const void *ghost_window,
+                                       const int x,
+                                       const int y,
+                                       NativeTouchAnswer *r_answer)
+{
+  for (const BridgeTouchWindow &state : bridge_touch_windows) {
+    if (state.ghost_window != ghost_window) {
+      continue;
+    }
+    r_answer->modal = state.modal;
+    /* The cursor was put where the finger landed: within a pixel or two of it, the rounding of
+     * the way there and back. */
+    r_answer->gizmo = r_answer->kind == NativeTouchKind::View3D && state.gizmo &&
+                      abs(state.cursor[0] - x) <= 2 && abs(state.cursor[1] - y) <= 2;
+    return;
+  }
 }
 
 static bool bridge_touch_answer(const std::vector<BridgeTouchZone> &zones,
@@ -6648,7 +6833,9 @@ bool WM_native_ui_touch_at(const void *ghost_window,
     /* GHOST's client pixels to Blender's window pixels, as #wm_cursor_position_from_ghost_client_coords. */
     const int xy[2] = {int(x * zone.pixel_size),
                        int(((zone.window_height - 1) - y) * zone.pixel_size)};
-    return bridge_touch_answer(bridge_touch_zones, ghost_window, xy, r_answer);
+    const bool found = bridge_touch_answer(bridge_touch_zones, ghost_window, xy, r_answer);
+    bridge_touch_window_answer(ghost_window, x, y, r_answer);
+    return found;
   }
   return false;
 }
@@ -6723,6 +6910,77 @@ extern "C" bool WM_native_ui_touch_query(const int x,
   r_values[5] = answer.button_type;
   BLI_strncpy(r_where, answer.where, size_t(where_size));
   return found;
+}
+
+/**
+ * The first window's state for a finger landing (ROUND6 TOUCH-1, TOUCH-2), for the Mac harness's
+ * `fingers` scenario: \a r_values gets whether an operator waits, whether a gizmo's handle is
+ * highlighted, and Blender's cursor in GHOST's client pixels. False before the first pass.
+ */
+extern "C" bool WM_native_ui_touch_window_query(int r_values[4])
+{
+  std::lock_guard lock(bridge_touch_mutex);
+  if (bridge_touch_windows.empty()) {
+    return false;
+  }
+  const BridgeTouchWindow &state = bridge_touch_windows.front();
+  r_values[0] = state.modal;
+  r_values[1] = state.gizmo;
+  r_values[2] = state.cursor[0];
+  r_values[3] = state.cursor[1];
+  return true;
+}
+
+/**
+ * The class ROUND6 TOUCH-2 is about, for the Mac harness's `fingers` scenario and a device script:
+ * every operator whose modal key map (as the person has it) cancels on Escape and also answers the
+ * left button, as lines `<idname>|<key map name>`. A second finger's Escape would throw such an
+ * operator's work away. The text is the caller's to free with `free`.
+ */
+extern "C" char *WM_native_ui_escape_cancel_operators()
+{
+  std::string text;
+  wmWindowManager *wm = static_cast<wmWindowManager *>(G_MAIN->wm.first);
+  for (wmOperatorType *ot : WM_operatortypes_registered_get()) {
+    if (ot->modalkeymap == nullptr || wm == nullptr) {
+      continue;
+    }
+    wmKeyMap *keymap = WM_keymap_active(wm, ot->modalkeymap);
+    const EnumPropertyItem *items = keymap ?
+                                        static_cast<const EnumPropertyItem *>(keymap->modal_items) :
+                                        nullptr;
+    if (items == nullptr) {
+      continue;
+    }
+    int cancel = -1;
+    for (const EnumPropertyItem *item = items; item->identifier; item++) {
+      if (STREQ(item->identifier, "CANCEL")) {
+        cancel = item->value;
+        break;
+      }
+    }
+    bool escape = false, left = false;
+    for (const wmKeyMapItem &kmi : keymap->items) {
+      if (kmi.flag & KMI_INACTIVE) {
+        continue;
+      }
+      escape |= kmi.type == EVT_ESCKEY && kmi.propvalue == cancel;
+      left |= kmi.type == LEFTMOUSE;
+    }
+    if (escape && left) {
+      text += std::string(ot->idname) + "|" + keymap->idname + "\n";
+    }
+  }
+  char *result = static_cast<char *>(malloc(text.size() + 1));
+  memcpy(result, text.c_str(), text.size() + 1);
+  return result;
+}
+
+/** Simulated mouse events stand for a finger, \a point_pixels window pixels a point, or a mouse
+ * again with 0: the Mac harness's `tolerance` scenario (ROUND6 TOUCH-4). */
+extern "C" void WM_native_ui_test_simulate_finger(const float point_pixels)
+{
+  WM_event_simulate_finger(point_pixels);
 }
 
 /**

@@ -18,6 +18,8 @@ struct Report;
 struct ReportList;
 /** See `WM_document_command.hh`. */
 enum class wmDocumentCommand : int8_t;
+enum class wmDocumentWrite : int8_t;
+struct wmDocumentOpened;
 
 /* Engine-thread API. UIKit exchanges only owned values and request identifiers. */
 /**
@@ -77,28 +79,42 @@ void WM_apple_ios_autosave_now(bContext *C);
 /* Documents. UIKit owns them, and Blender reads and writes their files when asked. */
 
 /**
- * Open the document's file. `r_recovered`: its auto-save was newer and opened instead, work the
- * document has yet to save.
+ * Open the document's file. `r_opened`: whether its newer auto-save opened instead, why it must
+ * not be written before the person answers (ROUND6 SAFE-2), or why it could not be opened.
  */
 bool WM_apple_ios_document_open(bContext *C,
                                 const char *filepath,
                                 bool template_document,
-                                bool *r_recovered);
+                                wmDocumentOpened &r_opened);
 /**
  * Write the open file to `filepath`, for iOS to move into place as the saved document. Without
  * `preview` the file stores no preview image, which needs the GPU.
  */
-/** `when_idle`: give up rather than write while a stroke or other modal operator runs.
- * `r_refused`: nothing was written because Blender has another file loaded than the one the
- * document opened (ROUND5 9D, decision 62): writing it would replace the document with that file.
- * The document says so and offers to save a copy. */
-bool WM_apple_ios_document_write(
-    bContext *C, const char *filepath, bool preview, bool when_idle, bool *r_refused);
-/** Whether what Blender has loaded is the file the document opened, see #WM_file_read_count. */
+/** `when_idle`: put off (#wmDocumentWrite::Deferred) rather than write while a stroke or other
+ * modal operator runs. #wmDocumentWrite::Refused: nothing was written because Blender has another
+ * file loaded than the one the document opened (ROUND5 9D, decision 62): writing it would replace
+ * the document with that file. The document says so and offers to save a copy.
+ * #wmDocumentWrite::Failed: `r_error` has Blender's reason (ROUND6 SAFE-1). */
+wmDocumentWrite WM_apple_ios_document_write(
+    bContext *C, const char *filepath, bool preview, bool when_idle, std::string &r_error);
+/** Whether what Blender has loaded is the file the document opened, see #WM_file_read_count; a
+ * read of the document's own file again is adopted (ROUND6 SAFE-3). */
 bool WM_apple_ios_document_is_loaded();
+/**
+ * The trust prompt's reload with scripts, through the document (ROUND6 SAFE-3): Blender's
+ * auto-save written first so no work is dropped, then the document reopened with its scripts on.
+ * False outside a document window, where Blender reloads by itself.
+ */
+bool WM_apple_ios_document_reload_with_scripts(bContext *C);
+/** Start without add-ons and saved preferences, for this session (ROUND6 SAFE-4): offered after
+ * the app ended twice in a row while a document was opening. */
+void WM_apple_ios_factory_preferences(bContext *C);
+/** The open document's auto-save, with the work as it is now, set aside as Recovered Work: for
+ * Revert, Open as Last Saved and Restore Version from Opening (ROUND6 SAFE-5). */
+void WM_apple_ios_document_set_aside(bContext *C, const char *why);
 /** Write what Blender has loaded to `filepath` as a copy, for Save a Copy: the document and its
  * auto-save are left as they are. */
-bool WM_apple_ios_document_copy_write(bContext *C, const char *filepath);
+bool WM_apple_ios_document_copy_write(bContext *C, const char *filepath, std::string &r_error);
 /**
  * The front door (ROUND5 9D, decision 61): a file command run in a document window, from a key, a
  * menu, Search or a button, in either interface, takes the document's route instead of loading or
