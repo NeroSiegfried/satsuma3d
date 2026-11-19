@@ -79,6 +79,11 @@ there and every hash is checked at configure. It is needed at least for xz, whos
     make -C $WS/deps_ios apple_runtime_harvest
     release/ios/check_library_set.py --libdir $WS/lib_ios_arm64
 
+Measured on the owner's Mac (8 cores, shared with other builds, load 70 to 120; ROUND7 U2,
+2026-11-19/20), with the sources already downloaded: the host build 24 minutes, the device build
+39 minutes (two passes; two recipe faults fixed between them), the harvest 9 seconds: about
+1 hour 5 minutes in all. A first run also downloads about 2.2 GB of sources.
+
 `apple_runtime_rebuilt` builds the record's `built` folders (and what they need);
 `apple_runtime_harvest` runs `release/ios/harvest_library_set.py`: it lays the set out as the
 builder's `Release` folder is (which is what the app's configure reads), carries the other folders
