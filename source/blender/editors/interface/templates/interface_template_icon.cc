@@ -93,7 +93,7 @@ static Block *icon_view_menu_cb(bContext *C, ARegion *region, void *arg_litem)
 
 bool template_icon_view_property_get(const Button &button, PointerRNA &ptr, PropertyRNA *&prop)
 {
-  if (button.block_create_func != ui_icon_view_menu_cb || !button.func_argN) {
+  if (button.block_create_func != icon_view_menu_cb || !button.func_argN) {
     return false;
   }
   const auto &args = *static_cast<const IconViewMenuArgs *>(button.func_argN);

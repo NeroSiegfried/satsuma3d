@@ -59,7 +59,8 @@
 #include "BLI_fileops.h"
 #include "BLI_hash_mm2a.hh"
 #include "BKE_scene_runtime.hh"
-#include "NOD_geometry_nodes_log.hh"
+#include "BKE_image_format.hh"
+#include "NOD_eval_log.hh"
 #include "ED_node_preview.hh"
 #include "ED_render.hh"
 #include "ED_undo.hh"
@@ -88,6 +89,17 @@
 #include <vector>
 
 namespace blender::ui {
+
+/* The template ID events the native properties use. 5.2 moved Blender's `UI_ID_*` into
+ * `interface_template_id.cc` and dropped the ones its buttons no longer carry; these keep the
+ * values `template_id_property_get` reports (ROUND7 trial). */
+enum {
+  NATIVE_ID_NOP = 0,
+  NATIVE_ID_BROWSE = 1 << 1,
+  NATIVE_ID_ADD_NEW = 1 << 2,
+  NATIVE_ID_ALONE = 1 << 4,
+  NATIVE_ID_DELETE = 1 << 5,
+};
 namespace {
 using namespace io::serialize;
 using namespace wm::native_ui;
@@ -179,12 +191,12 @@ std::string id_preview_icon_path(const bContext *C, const int icon_id)
   }
   /* Previews are premultiplied, PNG is not. */
   IMB_unpremultiply_alpha(ibuf);
-  ibuf->planes = 32;
+  ibuf->color_mode = ImColorMode::RGBA;
   ibuf->ftype = IMB_FTYPE_PNG;
   /* A new name for each version, so UIKit does not show an image it cached. */
   const std::string path = std::string(BKE_tempdir_session()) + "native_preview_" +
                            std::to_string(icon_id) + "_" + std::to_string(stamp) + ".png";
-  const bool saved = IMB_save_image(ibuf, path.c_str(), IB_byte_data);
+  const bool saved = IMB_save_image(ibuf, path.c_str(), ImBufFlags::ByteData);
   IMB_freeImBuf(ibuf);
   written[icon_id] = {stamp, saved ? path : ""};
   return saved ? path : "";
@@ -219,11 +231,11 @@ std::string preview_icon_path(const bContext *C, const int icon_id)
   if (!ibuf) {
     return "";
   }
-  ibuf->planes = 32;
+  ibuf->color_mode = ImColorMode::RGBA;
   ibuf->ftype = IMB_FTYPE_PNG;
   const std::string path = std::string(BKE_tempdir_session()) + "native_preview_" +
                            std::to_string(icon_id) + ".png";
-  const bool saved = IMB_save_image(ibuf, path.c_str(), IB_byte_data);
+  const bool saved = IMB_save_image(ibuf, path.c_str(), ImBufFlags::ByteData);
   IMB_freeImBuf(ibuf);
   return rendered[icon_id] = saved ? path : "";
 }
@@ -953,7 +965,7 @@ std::map<Button *, PropertyPair> property_pairs(const Block &block)
 {
   std::map<Button *, PropertyPair> pairs;
   Button *previous = nullptr;
-  for (const auto &button : block.buttons) {
+  for (const auto &button : block.buttons_ptrs) {
     Button &but = *button;
     if (!but.rnaprop || !but.rnapoin.data || (but.flag & UI_HIDDEN) ||
         button_is_decorator(&but)) {
@@ -1052,7 +1064,7 @@ std::string id_large_preview_path(bContext *C, ID *id)
   /* Kept for the session: a render job may still write into a preview. */
   static std::map<uint, LargePreview> previews;
   constexpr int size = 512;
-  if (!id || !ED_preview_id_is_supported(id)) {
+  if (!id || !ED_preview_id_render_is_supported(id)) {
     return "";
   }
   LargePreview &preview = previews[id->session_uid];
@@ -1082,12 +1094,12 @@ std::string id_large_preview_path(bContext *C, ID *id)
     return preview.path;
   }
   IMB_unpremultiply_alpha(ibuf);
-  ibuf->planes = 32;
+  ibuf->color_mode = ImColorMode::RGBA;
   ibuf->ftype = IMB_FTYPE_PNG;
   const std::string path = std::string(BKE_tempdir_session()) + "native_large_preview_" +
                            std::to_string(id->session_uid) + "_" +
                            std::to_string(preview.source_stamp) + ".png";
-  if (IMB_save_image(ibuf, path.c_str(), IB_byte_data)) {
+  if (IMB_save_image(ibuf, path.c_str(), ImBufFlags::ByteData)) {
     preview.path = path;
     preview.written_stamp = preview.source_stamp;
   }
@@ -1105,7 +1117,7 @@ std::string id_template_key(const PointerRNA &ptr, PropertyRNA *prop)
 /** The button of the ID template browsing \a prop of \a ptr with the role \a event. */
 Button *id_template_part(const Block &block, const PointerRNA &ptr, PropertyRNA *prop, int event)
 {
-  for (const auto &button : block.buttons) {
+  for (const auto &button : block.buttons_ptrs) {
     PointerRNA part_ptr;
     PropertyRNA *part_prop;
     int part_event;
@@ -1175,7 +1187,7 @@ bool apply_id_template(bContext *C,
   }
   else if (action == "new") {
     /* New, or a copy when there is an ID, as the template's own button does. */
-    Button *button = id_template_part(block, ptr, prop, UI_ID_ADD_NEW);
+    Button *button = id_template_part(block, ptr, prop, NATIVE_ID_ADD_NEW);
     if (!button || !button->optype || !button->optype->exec || r_operator_type) {
       return false;
     }
@@ -1848,10 +1860,10 @@ class Writer {
     const std::string edit_key = id_template_key(ptr, prop);
     const std::string key = this->key(edit_key);
     data.edits.add_overwrite(key, {Edit::Kind::Picker, panel, edit_key});
-    const Button *new_button = id_template_part(block, ptr, prop, UI_ID_ADD_NEW);
-    const Button *unlink = id_template_part(block, ptr, prop, UI_ID_DELETE);
+    const Button *new_button = id_template_part(block, ptr, prop, NATIVE_ID_ADD_NEW);
+    const Button *unlink = id_template_part(block, ptr, prop, NATIVE_ID_DELETE);
     if (!unlink) {
-      unlink = id_template_part(block, ptr, prop, UI_ID_NOP);
+      unlink = id_template_part(block, ptr, prop, NATIVE_ID_NOP);
     }
     const bool fake_user = id && !ID_IS_LINKED(id) &&
                            !ELEM(GS(id->name), ID_GR, ID_SCE, ID_SCR, ID_OB, ID_WS);
@@ -1893,7 +1905,7 @@ class Writer {
           new_button && new_button->optype && new_button->optype->exec &&
               !(new_button->flag & BUT_DISABLED),
           id && unlink && !(RNA_property_flag(prop) & PROP_NEVER_NULL),
-          id && id->us > 1 && id_template_part(block, ptr, prop, UI_ID_ALONE),
+          id && id->us > 1 && id_template_part(block, ptr, prop, NATIVE_ID_ALONE),
           fake_user,
           buffer.CreateVector(options_),
           buffer.CreateString(preview),
@@ -2168,7 +2180,7 @@ void for_each_operator_field(bContext *C, const bool groups, Draw draw, Fn fn)
   const auto pairs = property_pairs(*block);
   block_end(C, block);
   std::set<std::string> seen;
-  for (const auto &button : block->buttons) {
+  for (const auto &button : block->buttons_ptrs) {
     Button &but = *button;
     if (!but.rnaprop || !but.rnapoin.data || (but.flag & UI_HIDDEN) ||
         !(RNA_struct_is_a(but.rnapoin.type, RNA_OperatorProperties) ||
@@ -2757,7 +2769,7 @@ static std::string panels_walk(bContext *C,
     {
       selected = context.space->mainb;
     }
-    context.space->mainbuser = context.space->mainb = selected;
+    context.space->mainbuser = context.space->mainb = eSpaceButtons_Context(selected);
     ED_buttons_native_context_prepare(C, context.space);
     properties_space = context.space;
     /* Blender's separators part the tabs into groups, which its tab column draws apart. */
@@ -3111,7 +3123,7 @@ static std::string panels_walk(bContext *C,
       pt.draw_header(C, panel);
     }
     std::set<Button *> header_buttons;
-    for (const auto &button : block->buttons) {
+    for (const auto &button : block->buttons_ptrs) {
       header_buttons.insert(button.get());
     }
     if (open || execute || instance_container) {
@@ -3134,7 +3146,7 @@ static std::string panels_walk(bContext *C,
       /* Split property layouts put the authored caption in a preceding label. An enum
        * button's own text is its selected value, not the property caption. */
       Button *previous = nullptr;
-      for (const auto &button : block->buttons) {
+      for (const auto &button : block->buttons_ptrs) {
         if (button->rnaprop) {
           std::string caption;
           if (previous && previous->type == ButtonType::Label &&
@@ -3170,14 +3182,14 @@ static std::string panels_walk(bContext *C,
       }
     }
     block_end(C, block);
-    for (const auto &button : block->buttons) {
+    for (const auto &button : block->buttons_ptrs) {
       /* Icon templates keep their RNA target in callback data, not in the button itself. */
       if (template_icon_view_property_get(*button, button->rnapoin, button->rnaprop)) {
         button->rnaindex = -1;
       }
     }
     if (header_popover) {
-      for (const auto &button : block->buttons) {
+      for (const auto &button : block->buttons_ptrs) {
         if (!candidate.enabled) { button->flag |= BUT_DISABLED; }
         PanelType *nested = button_paneltype_get(button.get());
         if (nested && std::none_of(candidates.begin(), candidates.end(), [&](const Candidate &item) {
@@ -3193,7 +3205,7 @@ static std::string panels_walk(bContext *C,
     std::set<std::string> attached_locks;
     std::map<std::string, Button *> field_modes;
     std::set<std::string> attached_modes;
-    for (const auto &value_button : block->buttons) {
+    for (const auto &value_button : block->buttons_ptrs) {
       Button &value = *value_button;
       if (!value.rnaprop || !value.rnapoin.data || (value.flag & UI_HIDDEN) ||
           !ELEM(RNA_property_type(value.rnaprop), PROP_FLOAT, PROP_INT, PROP_STRING) ||
@@ -3206,7 +3218,7 @@ static std::string panels_walk(bContext *C,
       const int end = length && value.rnaindex < 0 ? std::min(length, 16) : begin + 1;
       for (int index = begin; index < end; index++) {
         if (ELEM(identifier, "rotation_euler", "rotation_quaternion", "rotation_axis_angle")) {
-          for (const auto &mode_button : block->buttons) {
+          for (const auto &mode_button : block->buttons_ptrs) {
             Button &mode = *mode_button;
             if (mode.rnaprop && mode.rnapoin.data == value.rnapoin.data &&
                 mode.rnapoin.type == value.rnapoin.type && !(mode.flag & UI_HIDDEN) &&
@@ -3227,7 +3239,7 @@ static std::string panels_walk(bContext *C,
           lock_name = index == 0 ? "lock_rotation_w" : "lock_rotation";
           lock_index = index - 1;
         }
-        for (const auto &lock_button : block->buttons) {
+        for (const auto &lock_button : block->buttons_ptrs) {
           Button &lock = *lock_button;
           if (!lock.rnaprop || lock.rnapoin.data != value.rnapoin.data ||
               lock.rnapoin.type != value.rnapoin.type || (lock.flag & UI_HIDDEN) ||
@@ -3251,7 +3263,7 @@ static std::string panels_walk(bContext *C,
     std::set<const Button *> combined;
     std::map<const Button *, std::vector<const Button *>> row_items;
     if (preferences) {
-      for (const auto &button : block->buttons) {
+      for (const auto &button : block->buttons_ptrs) {
         if ((button->rnaprop && preferences_hidden(button->rnapoin, button->rnaprop)) ||
             /* Paths are typed: Blender's file browser has no place in the native interface. */
             (button->optype && ELEM(StringRef(button->optype->idname),
@@ -3264,12 +3276,12 @@ static std::string panels_walk(bContext *C,
     }
     {
       std::set<ID *> template_ids;
-      for (const auto &button : block->buttons) {
+      for (const auto &button : block->buttons_ptrs) {
         PointerRNA template_ptr;
         PropertyRNA *template_prop;
         int event;
         if (template_id_property_get(*button, template_ptr, template_prop, event)) {
-          if (event != UI_ID_BROWSE) {
+          if (event != NATIVE_ID_BROWSE) {
             combined.insert(button.get());
           }
           if (ID *id = RNA_property_pointer_get(&template_ptr, template_prop).owner_id) {
@@ -3277,7 +3289,7 @@ static std::string panels_walk(bContext *C,
           }
         }
       }
-      for (const auto &button : block->buttons) {
+      for (const auto &button : block->buttons_ptrs) {
         const Button &but = *button;
         if (!template_ids.empty() &&
             ((but.rnaprop && template_ids.count(but.rnapoin.owner_id) &&
@@ -3294,7 +3306,7 @@ static std::string panels_walk(bContext *C,
           continue;
         }
         /* An item's buttons are drawn over its row. */
-        for (const auto &item : block->buttons) {
+        for (const auto &item : block->buttons_ptrs) {
           if (item.get() != &but &&
               !ELEM(item->type, ButtonType::ListRow, ButtonType::ListBox, ButtonType::ViewItem) &&
               BLI_rctf_isect_pt(&but.rect, BLI_rctf_cent_x(&item->rect), BLI_rctf_cent_y(&item->rect)))
@@ -3308,7 +3320,7 @@ static std::string panels_walk(bContext *C,
     /* The column beside each list (#Layout::template_list's side buttons), by list box. */
     std::map<const Button *, ListSide> list_sides;
     auto find_side = [&](const rctf &box, ListSide &side) {
-      for (const auto &button : block->buttons) {
+      for (const auto &button : block->buttons_ptrs) {
         Button &but = *button;
         if (but.rect.xmin < box.xmax - 2 || but.rect.ymax > box.ymax + 2 ||
             but.rect.ymin < box.ymin - 8 * UI_UNIT_Y || (but.flag & UI_HIDDEN))
@@ -3343,7 +3355,7 @@ static std::string panels_walk(bContext *C,
         combined.insert(&but);
       }
     };
-    for (const auto &box : block->buttons) {
+    for (const auto &box : block->buttons_ptrs) {
       if (box->type == ButtonType::ListBox) {
         find_side(box->rect, list_sides[box.get()]);
       }
@@ -3352,7 +3364,7 @@ static std::string panels_walk(bContext *C,
     std::vector<TreeRows> trees;
     {
       std::map<const AbstractView *, size_t> tree_index;
-      for (const auto &button : block->buttons) {
+      for (const auto &button : block->buttons_ptrs) {
         if (button->type != ButtonType::ViewItem ||
             !tree_item(static_cast<const ButtonViewItem &>(*button)))
         {
@@ -3381,9 +3393,9 @@ static std::string panels_walk(bContext *C,
      * as lists with items are. */
     std::vector<std::pair<const Button *, ListSide>> empty_lists;
     /* Only where the panel shows no list at all: a list's own column is its list's. */
-    for (int64_t i = 0; trees.empty() && list_sides.empty() && i + 1 < block->buttons.size(); i++) {
-      Button &add = *block->buttons[i];
-      const Button &remove = *block->buttons[i + 1];
+    for (int64_t i = 0; trees.empty() && list_sides.empty() && i + 1 < block->buttons_ptrs.size(); i++) {
+      Button &add = *block->buttons_ptrs[i];
+      const Button &remove = *block->buttons_ptrs[i + 1];
       if (!add.optype || !remove.optype || button_icon(&add) != ICON_ADD ||
           button_icon(&remove) != ICON_REMOVE || !add.str.empty() || combined.count(&add) ||
           (add.flag & UI_HIDDEN) || std::abs(add.rect.xmin - remove.rect.xmin) > 2)
@@ -3391,7 +3403,7 @@ static std::string panels_walk(bContext *C,
         continue;
       }
       ListSide side;
-      for (const auto &button : block->buttons) {
+      for (const auto &button : block->buttons_ptrs) {
         Button &but = *button;
         /* Only the column it heads, as far down as a list's buttons go. */
         if (std::abs(but.rect.xmin - add.rect.xmin) > 2 || but.rect.ymax > add.rect.ymax + 2 ||
@@ -3422,8 +3434,8 @@ static std::string panels_walk(bContext *C,
     /* A name with buttons beside it that have no text of their own, such as each of a bone's
      * collections with its visibility and solo toggles: one row, named by its label. */
     std::map<const Button *, std::vector<const Button *>> named_rows;
-    for (int64_t i = 0; i < block->buttons.size(); i++) {
-      const Button &label = *block->buttons[i];
+    for (int64_t i = 0; i < block->buttons_ptrs.size(); i++) {
+      const Button &label = *block->buttons_ptrs[i];
       if (label.type != ButtonType::Label || label.str.empty() || (label.drawflag & BUT_TEXT_RIGHT) ||
           (label.flag & UI_HIDDEN) || combined.count(&label))
       {
@@ -3432,8 +3444,8 @@ static std::string panels_walk(bContext *C,
       const float line = BLI_rctf_cent_y(&label.rect);
       std::vector<const Button *> items;
       bool toggles = false;
-      for (int64_t j = i + 1; j < block->buttons.size(); j++) {
-        const Button &item = *block->buttons[j];
+      for (int64_t j = i + 1; j < block->buttons_ptrs.size(); j++) {
+        const Button &item = *block->buttons_ptrs[j];
         if (item.rect.ymin > line || item.rect.ymax < line || !item.str.empty() ||
             button_icon(&item) == ICON_NONE || combined.count(&item) || item.type == ButtonType::Row)
         {
@@ -3469,7 +3481,7 @@ static std::string panels_walk(bContext *C,
     /* A list from its first row, or its box while it has none. */
     const auto write_list = [&](const Button &first) {
       Vector<ListRow> rows;
-      for (const auto &button : block->buttons) {
+      for (const auto &button : block->buttons_ptrs) {
         if (button->type == ButtonType::ListRow && button->rnapoin.data == first.rnapoin.data &&
             button->rnaprop == first.rnaprop)
         {
@@ -3521,7 +3533,7 @@ static std::string panels_walk(bContext *C,
       const Button *previous = nullptr;
       short group = 0;
       std::string caption;
-      for (const auto &button : block->buttons) {
+      for (const auto &button : block->buttons_ptrs) {
         const Button &but = *button;
         if (but.type == ButtonType::Toggle && but.alignnr && but.rnaprop &&
             RNA_property_type(but.rnaprop) == PROP_BOOLEAN)
@@ -3538,7 +3550,7 @@ static std::string panels_walk(bContext *C,
     std::set<const PropertyRNA *> shared_properties;
     {
       std::map<const PropertyRNA *, const void *> owners;
-      for (const auto &button : block->buttons) {
+      for (const auto &button : block->buttons_ptrs) {
         if (!button->rnaprop || !button->rnapoin.data || combined.count(button.get())) {
           continue;
         }
@@ -3558,7 +3570,7 @@ static std::string panels_walk(bContext *C,
     }
     if (writer && is_outer && !physics_toggles) {
       int missing = 0, common = 0;
-      for (const auto &button : block->buttons) {
+      for (const auto &button : block->buttons_ptrs) {
         Button &but = *button;
         if (!combined.count(&but) && !named_rows.count(&but) && value_button(but)) {
           const SelectedOthers &others = others_of[&but] = selected_others(C, but);
@@ -3600,7 +3612,7 @@ static std::string panels_walk(bContext *C,
     std::set<std::string> seen;
     std::map<std::string, int> occurrences;
     int named_row_count = 0;
-    for (const auto &button : block->buttons) {
+    for (const auto &button : block->buttons_ptrs) {
       Button &but = *button;
       if (dropped) {
         break;
@@ -3646,7 +3658,7 @@ static std::string panels_walk(bContext *C,
       PropertyRNA *template_prop;
       int template_event;
       if (template_id_property_get(but, template_ptr, template_prop, template_event)) {
-        if (template_event == UI_ID_BROWSE) {
+        if (template_event == NATIVE_ID_BROWSE) {
           const std::string key = id_template_key(template_ptr, template_prop);
           if (execute) {
             if (target_panel && *requested_key == key && !applied) {
@@ -3665,7 +3677,7 @@ static std::string panels_walk(bContext *C,
         /* The list's active index, which its rows show. An empty list has no rows: show it from
          * its box, so that its add button stays within reach. */
         const bool has_rows = std::any_of(
-            block->buttons.begin(), block->buttons.end(), [&](const auto &row) {
+            block->buttons_ptrs.begin(), block->buttons_ptrs.end(), [&](const auto &row) {
               return row->type == ButtonType::ListRow && row->rnapoin.data == but.rnapoin.data &&
                      row->rnaprop == but.rnaprop;
             });
@@ -3738,7 +3750,7 @@ static std::string panels_walk(bContext *C,
                 return protocol::CreatePictureDirect(buffer, image.c_str());
               });
           /* The preview's shape choice, shown on the preview itself. */
-          for (const auto &shape : block->buttons) {
+          for (const auto &shape : block->buttons_ptrs) {
             if (shape->type == ButtonType::Row && shape->rnaprop &&
                 STREQ(RNA_property_identifier(shape->rnaprop), "preview_render_type"))
             {
@@ -4154,7 +4166,7 @@ void in_properties_tab(bContext *C, const StringRef tab, const FunctionRef<void(
   bool free;
   RNA_property_enum_items(C, &ptr, prop, &items, &count, &free);
   if (RNA_enum_value_from_identifier(items, std::string(tab).c_str(), &selected)) {
-    context.space->mainbuser = selected;
+    context.space->mainbuser = eSpaceButtons_Context(selected);
     ED_buttons_native_context_prepare(C, context.space);
   }
   if (free) {
@@ -4506,13 +4518,13 @@ Block *native_node_header_block(bContext *C)
 template<typename Fn, typename IDFn> void for_each_node_field(Block &block, Fn fn, IDFn id_fn)
 {
   std::set<std::string> seen;
-  for (const auto &button : block.buttons) {
+  for (const auto &button : block.buttons_ptrs) {
     Button &but = *button;
     PointerRNA template_ptr;
     PropertyRNA *template_prop;
     int template_event;
     if (template_id_property_get(but, template_ptr, template_prop, template_event)) {
-      if (template_event == UI_ID_BROWSE &&
+      if (template_event == NATIVE_ID_BROWSE &&
           seen.insert(id_template_key(template_ptr, template_prop)).second)
       {
         id_fn(template_ptr, template_prop);
@@ -4561,7 +4573,7 @@ std::map<std::string, int> socket_panels(const bNode &node)
   for (const nodes::PanelDeclaration *panel : declaration->panels) {
     for (const nodes::ItemDeclaration *item : panel->items) {
       if (const auto *socket = dynamic_cast<const nodes::SocketDeclaration *>(item)) {
-        panels[(socket->in_out == SOCK_IN ? "i:" : "o:") + socket->identifier] = panel->identifier;
+        panels[std::string(socket->in_out == SOCK_IN ? "i:" : "o:") + socket->identifier.c_str()] = panel->identifier;
       }
     }
   }
@@ -4587,16 +4599,17 @@ void project_node_socket(const bNodeSocket &socket,
                                "CIRCLE");
   item.append_int("linked", linked.count(&socket) != 0);
   item.append_int("multi", (socket.flag & SOCK_MULTI_INPUT) != 0);
-  item.append_str("type", socket.typeinfo ? socket.typeinfo->idname : "");
+  item.append_str("type", socket.typeinfo ? socket.typeinfo->idname.c_str() : "");
 }
 
 /** What reading a tree gathers once for all its nodes: timings, warnings and previews. */
 struct NodeReadContext {
   SpaceNode *space = nullptr;
   Scene *scene = nullptr;
-  nodes::geo_eval_log::ContextualGeoTreeLogs geo_logs;
+  nodes::eval_log::ContextualNodeTreeLogs geo_logs;
   ed::space_node::NestedTreePreviews *shader_previews = nullptr;
-  Map<bNodeInstanceKey, bke::bNodePreview> *compositor_previews = nullptr;
+  /* 5.2: the compositor logs its nodes' times and previews like geometry nodes (ROUND7 trial). */
+  bool compositor_logs = false;
   bNodeInstanceKey parent_key = bke::NODE_INSTANCE_KEY_BASE;
 };
 
@@ -4619,18 +4632,27 @@ std::string native_preview_path(const Scene *scene, const ImBuf *ibuf, const std
   if (entry.first == hash && !entry.second.empty()) {
     return entry.second;
   }
-  /* In the scene's view transform, as Blender's own editors show it. */
-  ImBuf *display = IMB_dupImBuf(ibuf);
-  if (display->float_buffer.data) {
-    IMB_colormanagement_imbuf_make_display_space(
-        display, &scene->view_settings, &scene->display_settings);
+  /* In the scene's view transform, as Blender's own editors show it. 5.2 dropped
+   * `IMB_colormanagement_imbuf_make_display_space`; an 8-bit copy is made as the image clipboard
+   * copy does (ROUND7 trial). */
+  ImageFormatData image_format;
+  BKE_image_format_init_for_write(&image_format, scene, nullptr);
+  BKE_image_format_set(&image_format, nullptr, R_IMF_IMTYPE_PNG);
+  image_format.depth = R_IMF_CHAN_DEPTH_8;
+  ImBuf *display = IMB_colormanagement_imbuf_for_write(
+      const_cast<ImBuf *>(ibuf), false, true, &image_format);
+  BKE_image_format_free(&image_format);
+  if (display == ibuf) {
+    display = IMB_dupImBuf(ibuf);
+  }
+  if (display->float_buffer.data && !display->byte_buffer.data) {
     IMB_byte_from_float(display);
   }
-  display->planes = 32;
+  display->color_mode = ImColorMode::RGBA;
   display->ftype = IMB_FTYPE_PNG;
   const std::string path = std::string(BKE_tempdir_session()) + "native_node_" + name + "_" +
                            std::to_string(hash) + ".png";
-  if (IMB_save_image(display, path.c_str(), IB_byte_data)) {
+  if (IMB_save_image(display, path.c_str(), ImBufFlags::ByteData)) {
     if (!entry.second.empty()) {
       BLI_delete(entry.second.c_str(), false, false);
     }
@@ -4673,21 +4695,22 @@ void project_node(bNodeTree &tree,
   }
   /* How long it took and what went wrong, as Blender's editor shows above nodes. */
   std::optional<std::chrono::nanoseconds> time;
-  if (tree.type == NTREE_GEOMETRY) {
+  if (tree.type == NTREE_GEOMETRY || (tree.type == NTREE_COMPOSIT && read.compositor_logs)) {
     const bke::bNodeTreeZones *zones = tree.zones();
     const bke::bNodeTreeZone *zone = zones ? zones->get_zone_by_node(node.identifier) : nullptr;
     if (zone && ELEM(node.identifier, zone->input_node_id, zone->output_node_id)) {
       zone = zone->parent_zone;
     }
-    if (nodes::geo_eval_log::GeoTreeLog *log = read.geo_logs.get_main_tree_log(zone)) {
+    if (nodes::eval_log::NodeTreeLog *log = read.geo_logs.get_main_tree_log(zone)) {
       if (node.is_group_output()) {
         time = log->execution_time;
       }
-      else if (const nodes::geo_eval_log::GeoNodeLog *node_log = log->nodes.lookup_ptr(node.identifier)) {
+      else if (const auto *found = log->nodes.lookup_ptr(node.identifier)) {
+        const nodes::eval_log::NodeLog *node_log = found->get();
         time = node_log->execution_time;
         if (!node_log->warnings.is_empty()) {
           auto warnings = item.append_array("warnings");
-          for (const nodes::geo_eval_log::NodeWarning &warning : node_log->warnings) {
+          for (const nodes::eval_log::NodeWarning &warning : node_log->warnings) {
             auto entry = warnings->append_dict();
             entry->append_str("message", warning.message);
             entry->append_str("type", warning.type == nodes::NodeWarningType::Error   ? "ERROR" :
@@ -4695,16 +4718,6 @@ void project_node(bNodeTree &tree,
                                                                                        "INFO");
           }
         }
-      }
-    }
-  }
-  else if (tree.type == NTREE_COMPOSIT && read.scene) {
-    const bNodeInstanceKey key = bke::node_instance_key(read.parent_key, &tree, &node);
-    if (const timeit::Nanoseconds *found =
-            read.scene->runtime->compositor.per_node_execution_time.lookup_ptr(key))
-    {
-      if (found->count() > 0) {
-        time = *found;
       }
     }
   }
@@ -4716,7 +4729,7 @@ void project_node(bNodeTree &tree,
   const bool previewable = tree.type == NTREE_SHADER ?
                                USER_EXPERIMENTAL_TEST(&U, use_shader_node_previews) &&
                                    !node.is_frame() :
-                               bke::node_preview_used(node);
+                               (node.typeinfo->flag & NODE_PREVIEW) != 0;
   if (previewable) {
     item.append_int("can_preview", 1);
     item.append_int("preview_on", (node.flag & NODE_PREVIEW) != 0);
@@ -4728,10 +4741,11 @@ void project_node(bNodeTree &tree,
         path = native_preview_path(read.scene, ibuf, name);
         ed::space_node::node_release_preview_ibuf(*read.shader_previews);
       }
-      else if (read.compositor_previews) {
-        const bNodeInstanceKey key = bke::node_instance_key(read.parent_key, &tree, &node);
-        if (const bke::bNodePreview *preview = read.compositor_previews->lookup_ptr(key)) {
-          path = native_preview_path(read.scene, preview->ibuf, name);
+      else if (read.compositor_logs) {
+        if (const nodes::eval_log::NodeTreeLog *log = read.geo_logs.get_main_tree_log(node)) {
+          if (const auto *found = log->nodes.lookup_ptr(node.identifier)) {
+            path = native_preview_path(read.scene, (*found)->image_preview, name);
+          }
         }
       }
       if (!path.empty()) {
@@ -4750,7 +4764,7 @@ void project_node(bNodeTree &tree,
     for (const nodes::PanelDeclaration *panel : declaration->panels) {
       auto panel_item = panels->append_dict();
       panel_item->append_int("id", panel->identifier);
-      panel_item->append_str("name", panel->name);
+      panel_item->append_str("name", panel->name.c_str());
       if (panel->parent_panel) {
         panel_item->append_int("parent", panel->parent_panel->identifier);
       }
@@ -4877,7 +4891,7 @@ void collect_add_menu(bContext *C,
       block, LayoutDirection::Vertical, LayoutType::Menu, 0, 0, 200, 0, 0, style_get_dpi());
   menutype_draw(C, menu, &layout);
   block_end(C, block);
-  for (const auto &button : block->buttons) {
+  for (const auto &button : block->buttons_ptrs) {
     Button &but = *button;
     if (but.flag & (UI_HIDDEN | BUT_DISABLED)) {
       continue;
@@ -4904,7 +4918,7 @@ void collect_add_menu(bContext *C,
         idname = RNA_property_string_get(but.opptr, prop);
       }
     }
-    const bke::bNodeType *type = idname.empty() ? nullptr : bke::node_type_find(idname);
+    const bke::bNodeType *type = idname.empty() ? nullptr : bke::node_type_find(UString(idname));
     if (!type || !seen.insert(idname).second) {
       continue;
     }
@@ -4932,7 +4946,7 @@ void project_node_add_items(bContext *C, bNodeTree &tree, ArrayValue &items)
       continue;
     }
     auto item = items.append_dict();
-    item->append_str("idname", tree.typeinfo->group_idname);
+    item->append_str("idname", tree.typeinfo->group_idname.c_str());
     item->append_str("name", group.id.name + 2);
     item->append_str("group", group.id.name + 2);
     item->append_str("category", "Group");
@@ -5001,7 +5015,7 @@ bool link_sockets(bNodeTree &tree,
 bNode *add_native_node(bContext *C, bNodeTree &tree, const DictionaryValue &query)
 {
   const std::string idname = query.lookup_str("idname").value_or("");
-  if (!bke::node_type_find(idname)) {
+  if (!bke::node_type_find(UString(idname))) {
     return nullptr;
   }
   const float2 location(float(query.lookup_double("x").value_or(0)),
@@ -5009,7 +5023,7 @@ bNode *add_native_node(bContext *C, bNodeTree &tree, const DictionaryValue &quer
   for (bNode &node : tree.nodes) {
     node.flag &= ~(NODE_SELECT | NODE_ACTIVE);
   }
-  bNode *node = bke::node_add_node(C, tree, idname);
+  bNode *node = bke::node_add_node(C, tree, UString(idname));
   if (node == nullptr) {
     return nullptr;
   }
@@ -5442,7 +5456,7 @@ std::optional<std::string> apply_node_action(bContext *C, bNodeTree &tree, const
     return std::string("Delete Nodes");
   }
   if (action == "mute" || action == "collapse") {
-    const int flag = action == "mute" ? NODE_MUTED : NODE_COLLAPSED;
+    const eNode_Flag flag = action == "mute" ? NODE_MUTED : NODE_COLLAPSED;
     Vector<bNode *> nodes = named_nodes(tree, query);
     const bool set = std::any_of(nodes.begin(), nodes.end(), [&](bNode *item) { return !(item->flag & flag); });
     for (bNode *item : nodes) {
@@ -5455,7 +5469,7 @@ std::optional<std::string> apply_node_action(bContext *C, bNodeTree &tree, const
   if (action == "preview" && node) {
     node->flag ^= NODE_PREVIEW;
     if (tree.type == NTREE_COMPOSIT) {
-      ED_node_compositor_job(C);
+      ED_node_compositor_job(CTX_data_main(C), CTX_data_scene(C), CTX_data_view_layer(C));
     }
     WM_event_add_notifier(C, NC_NODE | NA_EDITED, &tree);
     return std::string("Toggle Node Preview");
@@ -5535,7 +5549,7 @@ std::optional<std::string> apply_node_action(bContext *C, bNodeTree &tree, const
     tree.ensure_topology_cache();
     bool viewed = false;
     for (bNode &viewer : tree.nodes) {
-      if (!viewer.is_type("GeometryNodeViewer") && !viewer.is_type("CompositorNodeViewer")) {
+      if (!viewer.is_type(UString("GeometryNodeViewer")) && !viewer.is_type(UString("CompositorNodeViewer"))) {
         continue;
       }
       const bool linked = std::any_of(
@@ -5579,7 +5593,7 @@ std::optional<std::string> apply_node_action(bContext *C, bNodeTree &tree, const
     }
     BKE_main_ensure_invariants(*CTX_data_main(C), tree.id);
     if (tree.type == NTREE_COMPOSIT) {
-      ED_node_compositor_job(C);
+      ED_node_compositor_job(CTX_data_main(C), CTX_data_scene(C), CTX_data_view_layer(C));
     }
     /* Only a finished operator has pushed its own undo step. */
     return std::string((status & OPERATOR_FINISHED) ? "" : ot->name);
@@ -5592,7 +5606,7 @@ std::optional<std::string> apply_node_action(bContext *C, bNodeTree &tree, const
     bNodeTreeInterfaceSocket *item = nullptr;
     const std::string identifier = std::string(query.lookup_str("identifier").value_or(""));
     interface.foreach_item([&](bNodeTreeInterfaceItem &candidate) {
-      if (candidate.item_type == NODE_INTERFACE_SOCKET) {
+      if (candidate.item_type == NodeTreeInterfaceItemType::Socket) {
         auto &socket = reinterpret_cast<bNodeTreeInterfaceSocket &>(candidate);
         if (socket.identifier && socket.identifier == identifier) {
           item = &socket;
@@ -5673,7 +5687,7 @@ std::optional<std::string> apply_node_action(bContext *C, bNodeTree &tree, const
 void native_nodes_compositor_job(bContext *C)
 {
   if (CTX_data_scene(C) && CTX_data_scene(C)->compositing_node_group) {
-    ED_node_compositor_job(C);
+    ED_node_compositor_job(CTX_data_main(C), CTX_data_scene(C), CTX_data_view_layer(C));
   }
 }
 
@@ -5701,7 +5715,7 @@ std::string nodes_edit(bContext *C, NodesData & /*data*/, const DictionaryValue 
   WM_event_add_notifier(C, NC_NODE | NA_EDITED, shown.tree);
   if (shown.root->type == NTREE_COMPOSIT && query.lookup_str("phase").value_or("") != "update") {
     /* The backdrop and previews follow, as in Blender's editor. */
-    ED_node_compositor_job(C);
+    ED_node_compositor_job(CTX_data_main(C), CTX_data_scene(C), CTX_data_view_layer(C));
   }
   return "";
 }
@@ -5724,7 +5738,7 @@ std::string nodes_edit_control(bContext *C, NodesData &data, const EditRequest &
   }
   WM_event_add_notifier(C, NC_NODE | NA_EDITED, shown.tree);
   if (shown.root && shown.root->type == NTREE_COMPOSIT && request.phase != "update") {
-    ED_node_compositor_job(C);
+    ED_node_compositor_job(CTX_data_main(C), CTX_data_scene(C), CTX_data_view_layer(C));
   }
   return "";
 }
@@ -5793,8 +5807,8 @@ void nodes_write(bContext *C, NodesData &data, ViewBuilder &builder)
   read.scene = CTX_data_scene(C);
   read.parent_key = static_cast<bNodeTreePath *>(read.space->treepath.last)->parent_key;
   if (tree.type == NTREE_GEOMETRY) {
-    read.geo_logs = nodes::geo_eval_log::GeoNodesLog::get_contextual_tree_logs(*read.space);
-    read.geo_logs.foreach_tree_log([&](nodes::geo_eval_log::GeoTreeLog &log) {
+    read.geo_logs = nodes::eval_log::NodesEvalLog::get_contextual_tree_logs(*read.space);
+    read.geo_logs.foreach_tree_log([&](nodes::eval_log::NodeTreeLog &log) {
       log.ensure_node_warnings(*CTX_data_main(C));
       log.ensure_execution_times();
     });
@@ -5806,7 +5820,12 @@ void nodes_write(bContext *C, NodesData &data, ViewBuilder &builder)
     read.shader_previews = ed::space_node::get_nested_previews(*C, *read.space);
   }
   else if (tree.type == NTREE_COMPOSIT) {
-    read.compositor_previews = &shown.root->runtime->previews;
+    read.geo_logs = nodes::eval_log::NodesEvalLog::get_contextual_tree_logs(*read.space);
+    read.geo_logs.foreach_tree_log([&](nodes::eval_log::NodeTreeLog &log) {
+      log.ensure_execution_times();
+      log.ensure_node_image_previews();
+    });
+    read.compositor_logs = true;
   }
   /* The compositor's Viewer, behind the nodes as Blender's backdrop. */
   /* Only with a node plugged into a Viewer, through any reroutes: otherwise its result is an
@@ -5866,7 +5885,7 @@ void nodes_write(bContext *C, NodesData &data, ViewBuilder &builder)
   if (!shown.path.is_empty() || !(tree.id.flag & ID_FLAG_EMBEDDED_DATA)) {
     auto interface = result.append_array("interface");
     tree.tree_interface.foreach_item([&](const bNodeTreeInterfaceItem &candidate) {
-      if (candidate.item_type == NODE_INTERFACE_SOCKET) {
+      if (candidate.item_type == NodeTreeInterfaceItemType::Socket) {
         const auto &socket = reinterpret_cast<const bNodeTreeInterfaceSocket &>(candidate);
         auto entry = interface->append_dict();
         entry->append_str("identifier", socket.identifier ? socket.identifier : "");

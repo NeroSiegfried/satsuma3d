@@ -37,6 +37,7 @@
 #include "BKE_context.hh"
 #include "BKE_editmesh.hh"
 #include "BKE_image.hh"
+#include "BKE_image_format.hh"
 #include "BKE_image_partial_update.hh"
 #include "BKE_lib_id.hh"
 #include "BKE_main.hh"
@@ -519,9 +520,9 @@ std::optional<std::string> apply_edit(bContext *C, const DictionaryValue &query)
       if (copy->float_buffer.data && !copy->byte_buffer.data) {
         IMB_byte_from_float(copy);
       }
-      copy->planes = 32;
+      copy->color_mode = ImColorMode::RGBA;
       copy->ftype = IMB_FTYPE_PNG;
-      saved = IMB_save_image(copy, path.c_str(), IB_byte_data);
+      saved = IMB_save_image(copy, path.c_str(), ImBufFlags::ByteData);
       IMB_freeImBuf(copy);
     }
     BKE_image_release_ibuf(ima, ibuf, lock);
@@ -598,10 +599,18 @@ bool native_image_pixels(bContext *C, const DictionaryValue &state, NativeImageP
   ImageUser user = {};
   ImBuf *ibuf = BKE_image_acquire_ibuf(ima, &user, &lock);
   if (ibuf && ibuf->x > 0 && ibuf->y > 0) {
-    /* In the scene's view transform, as the Image Editor shows it. */
-    void *cache_handle = nullptr;
-    const uchar *display = IMB_display_buffer_acquire(
-        ibuf, &scene->view_settings, &scene->display_settings, &cache_handle);
+    /* In the scene's view transform, as the Image Editor shows it. 5.2 dropped the CPU display
+     * buffer (the editor transforms on the GPU), so an 8-bit copy is made the way the clipboard
+     * copy does (ROUND7 trial). */
+    ImageFormatData image_format;
+    BKE_image_format_init_for_write(&image_format, scene, nullptr);
+    BKE_image_format_set(&image_format, nullptr, R_IMF_IMTYPE_PNG);
+    image_format.depth = R_IMF_CHAN_DEPTH_8;
+    ImBuf *display_ibuf = IMB_colormanagement_imbuf_for_write(ibuf, false, true, &image_format);
+    if (display_ibuf->float_buffer.data && !display_ibuf->byte_buffer.data) {
+      IMB_byte_from_float(display_ibuf);
+    }
+    const uchar *display = display_ibuf->byte_buffer.data;
     if (display) {
       const int scale_down = std::max(
           1, (std::max(ibuf->x, ibuf->y) + native_image_max_side - 1) / native_image_max_side);
@@ -626,7 +635,10 @@ bool native_image_pixels(bContext *C, const DictionaryValue &state, NativeImageP
         }
       }
     }
-    IMB_display_buffer_release(cache_handle);
+    if (display_ibuf != ibuf) {
+      IMB_freeImBuf(display_ibuf);
+    }
+    BKE_image_format_free(&image_format);
   }
   BKE_image_release_ibuf(ima, ibuf, lock);
   return true;

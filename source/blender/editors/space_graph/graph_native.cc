@@ -643,10 +643,10 @@ std::optional<std::string> apply_edit(bContext *C, const DictionaryValue &query)
         }
         BezTriple &bezt = fcu->bezt[values[1]];
         if (values[2] < 0) {
-          bezt.f1 |= SELECT;
+          bezt.f1 |= BEZT_FLAG_SELECT;
         }
         else if (values[2] > 0) {
-          bezt.f3 |= SELECT;
+          bezt.f3 |= BEZT_FLAG_SELECT;
         }
         else {
           BEZT_SEL_ALL(&bezt);

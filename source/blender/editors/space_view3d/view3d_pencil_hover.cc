@@ -133,7 +133,7 @@ void ED_view3d_pencil_hover_update(bContext *C,
     vc.mval[0] = mval[0];
     vc.mval[1] = mval[1];
     Vector<Base *> bases = BKE_view_layer_array_from_bases_in_edit_mode(
-        vc.scene, vc.view_layer, v3d);
+        *vc.bmain, vc.scene, vc.view_layer, v3d);
     BMVert *vert = nullptr;
     BMEdge *edge = nullptr;
     BMFace *face = nullptr;

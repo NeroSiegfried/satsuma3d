@@ -316,7 +316,7 @@ void project(bContext *C,
   }
   block_end(C, block);
 
-  for (const auto &button : block->buttons) {
+  for (const auto &button : block->buttons_ptrs) {
     Button &but = *button;
     const bool submenu = is_submenu(but);
     const bool action = is_action(but);

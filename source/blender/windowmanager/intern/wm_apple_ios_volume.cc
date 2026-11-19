@@ -323,9 +323,9 @@ bool bridge_volume_command(bContext *C, const StringRef setting, const StringRef
     /* "name" selects only it, "+name" toggles it in the selection, "" deselects all. */
     const bool extend = value.startswith("+");
     const std::string name(extend ? value.drop_prefix(1) : value);
-    BKE_view_layer_synced_ensure(scene, view_layer);
+    BKE_view_layer_synced_ensure(*CTX_data_main(C), scene, view_layer);
     if (!extend) {
-      BKE_view_layer_base_deselect_all(scene, view_layer);
+      BKE_view_layer_base_deselect_all(*CTX_data_main(C), scene, view_layer);
     }
     if (Object *ob = name.empty() ? nullptr : volume_object(C, name.c_str())) {
       if (Base *base = BKE_view_layer_base_find(view_layer, ob)) {

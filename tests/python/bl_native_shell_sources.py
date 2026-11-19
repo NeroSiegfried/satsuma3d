@@ -148,7 +148,7 @@ check(not rounded, "No number is formatted by significant digits")
 # `precision`: the bridge needs a window, which these background tests do not have.)
 bridge = code_only((SWIFT.parents[2] / 'editors/interface/interface_native_properties.cc').read_text(encoding='utf-8'))
 create = [args for line, args in calls(bridge, 'protocol::CreateNumber')]
-check(any('precision' in args for args in create) and 'ui_but_calc_float_precision' in bridge,
+check(any('precision' in args for args in create) and 'but_calc_float_precision' in bridge,
       "The bridge sends Blender's precision for each number")
 
 # 6E: in a lane too narrow for them, the pills become circles and the number pad's keys narrow
