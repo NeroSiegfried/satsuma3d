@@ -224,6 +224,11 @@ class LibrarySetTest(unittest.TestCase):
         (busy / 'old').mkdir(parents=True)
         with self.assertRaisesRegex(harvest_library_set.Refused, 'not empty'):
             self.harvest(release, busy)
+        listed = self.dir / 'listed'  # the builder's configure writes deps.md there: kept
+        listed.mkdir()
+        (listed / 'deps.md').write_text('# Blender Library Dependencies\n')
+        self.harvest(release, listed)
+        self.assertTrue((listed / 'deps.md').is_file())
         with self.assertRaisesRegex(harvest_library_set.Refused, 'the old set'):
             self.harvest(release, self.dir / 'a', carry_from=self.dir / 'build')
         self.record(identity='stamp built-here-1',

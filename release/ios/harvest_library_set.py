@@ -26,7 +26,7 @@ Then, in the folders taken from `--release`:
 It ends by stamping the set (`stamp_library_set.py`) with the record's identity and one line per
 folder, which `check_library_set.py` compares with the record. It refuses an output folder that is
 not empty, a folder the record names and the source does not have, and an old set that is not the
-recorded commit.
+recorded commit. The builder's own `deps.md`, written there at configure, is kept.
 """
 
 import argparse
@@ -42,6 +42,9 @@ import check_library_set  # noqa: E402
 import stamp_library_set  # noqa: E402
 
 NEUTRAL = '/opt/satsuma/deps_ios'
+# What the builder's configure writes into HARVEST_TARGET itself (upstream's list of every
+# dependency, `deps_md.cmake`); kept.
+BUILDER_WRITES = {'deps.md'}
 NEUTRAL_HOST = '/opt/satsuma/deps_host'
 
 
@@ -107,7 +110,7 @@ def harvest(release, libdir, source, carry_from=None, out=print):
     if kind != 'stamp':
         raise Refused('the record names a git checkout (%s), not a set built here' % identity[:11])
     built, carried = origins(record)
-    if libdir.exists() and any(libdir.iterdir()):
+    if libdir.exists() and any(path.name not in BUILDER_WRITES for path in libdir.iterdir()):
         raise Refused('%s is not empty; a set is harvested into an empty folder' % libdir)
 
     for folder in built:
