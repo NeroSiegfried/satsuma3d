@@ -33,6 +33,13 @@ set(OPENEXR_EXTRA_ARGS
   -DPython3_EXECUTABLE=${PYTHON_BINARY}
 )
 
+if(WITH_APPLE_CROSSPLATFORM)
+  # iOS: no `OpenEXR` Python module (ROUND7 U2). Its CMake looks for the target Python's development
+  # files and finds the host's interpreter only; the iPad's Python had no such module before 5.3
+  # (Blender installs it on Windows only), and a loadable module would need relinking as a framework.
+  list(APPEND OPENEXR_EXTRA_ARGS -DOPENEXR_BUILD_PYTHON=OFF)
+endif()
+
 ExternalProject_Add(external_openexr
   URL file://${PACKAGE_DIR}/${OPENEXR_FILE}
   DOWNLOAD_DIR ${DOWNLOAD_DIR}
