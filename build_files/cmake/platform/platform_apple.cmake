@@ -274,7 +274,7 @@ else()
 endif()
 
 if(EXISTS ${LIBDIR})
-  include(platform_old_libs_update)
+  include("${CMAKE_CURRENT_LIST_DIR}/platform_old_libs_update.cmake")
   without_system_libs_begin()
 endif()
 
@@ -394,6 +394,8 @@ if(WITH_CODEC_FFMPEG)
     mp3lame ogg opus swresample swscale
     theora theoradec theoraenc vorbis vorbisenc
     vorbisfile vpx x264)
+  # Frameworks used by FFmpeg's VideoToolbox support (5.3.0; on the iPad too).
+  string(APPEND PLATFORM_LINKFLAGS " -framework VideoToolbox -framework CoreMedia -framework CoreVideo")
   if(EXISTS ${LIBDIR}/ffmpeg/lib/libx265.a OR EXISTS ${LIBDIR}/x265/lib/libx265.a)
     list(APPEND FFMPEG_FIND_COMPONENTS x265)
   endif()
@@ -506,7 +508,7 @@ endif()
 find_package(OpenImageIO REQUIRED)
 add_bundled_libraries(openimageio/lib)
 
-find_package(OpenColorIO 2.0.0 REQUIRED CONFIG)
+find_package(OpenColorIO 2.3.0 REQUIRED CONFIG)
 add_bundled_libraries(opencolorio/lib)
 
 if(WITH_OPENVDB)
@@ -558,7 +560,7 @@ add_bundled_libraries(osl/lib)
 # OSL dependency
 add_bundled_libraries(openjph/lib)
 
-if(WITH_CYCLES AND WITH_CYCLES_EMBREE)
+if(WITH_EMBREE)
   find_package(Embree 3.8.0 REQUIRED)
 endif()
 add_bundled_libraries(embree/lib)
@@ -656,10 +658,24 @@ if(WITH_MESHOPTIMIZER)
 endif()
 add_bundled_libraries(meshoptimizer/lib)
 
+if(WITH_KTX)
+  find_package(Ktx REQUIRED CONFIG)
+endif()
+add_bundled_libraries(ktx/lib)
+
 if(WITH_TRACY)
-  set(Tracy_ROOT_DIR ${LIBDIR}/tracy)
   find_package(Tracy REQUIRED CONFIG)
 endif()
+
+if(WITH_JOLT)
+  find_package(Jolt REQUIRED CONFIG)
+endif()
+add_bundled_libraries(jolt/lib)
+
+if(WITH_OPENTIMELINEIO)
+  find_package(OpenTimelineIO REQUIRED CONFIG)
+endif()
+add_bundled_libraries(opentimelineio/lib)
 
 if(EXISTS ${LIBDIR})
   without_system_libs_end()
@@ -673,18 +689,16 @@ set(CMAKE_FIND_FRAMEWORK FIRST)
 
 set(EXETYPE MACOSX_BUNDLE)
 
-set(CMAKE_C_FLAGS_DEBUG "-g")
-set(CMAKE_CXX_FLAGS_DEBUG "-g")
-if(CMAKE_OSX_ARCHITECTURES MATCHES "x86_64" OR CMAKE_OSX_ARCHITECTURES MATCHES "i386")
-  set(CMAKE_CXX_FLAGS_RELEASE "-O2 -mdynamic-no-pic -msse -msse2 -msse3 -mssse3")
-  set(CMAKE_C_FLAGS_RELEASE "-O2 -mdynamic-no-pic  -msse -msse2 -msse3 -mssse3")
+string(APPEND CMAKE_C_FLAGS_RELEASE " -mdynamic-no-pic")
+string(APPEND CMAKE_CXX_FLAGS_RELEASE " -mdynamic-no-pic")
+
+if(CMAKE_OSX_ARCHITECTURES MATCHES "x86_64")
+  string(APPEND CMAKE_CXX_FLAGS_RELEASE " -msse -msse2 -msse3 -mssse3")
+  string(APPEND CMAKE_C_FLAGS_RELEASE " -msse -msse2 -msse3 -mssse3")
   if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
     string(APPEND CMAKE_C_FLAGS_RELEASE " -ftree-vectorize  -fvariable-expansion-in-unroller")
     string(APPEND CMAKE_CXX_FLAGS_RELEASE " -ftree-vectorize  -fvariable-expansion-in-unroller")
   endif()
-else()
-  set(CMAKE_C_FLAGS_RELEASE "-O2 -mdynamic-no-pic")
-  set(CMAKE_CXX_FLAGS_RELEASE "-O2 -mdynamic-no-pic")
 endif()
 
 # Clang has too low template depth of 128 for libmv.
@@ -695,35 +709,28 @@ string(APPEND CMAKE_CXX_FLAGS " -ftemplate-depth=1024")
 set(PLATFORM_SYMBOLS_MAP ${CMAKE_SOURCE_DIR}/source/creator/symbols_apple.map)
 set(PLATFORM_LINKFLAGS_SYMBOL_HIDING "-Wl,-unexported_symbols_list,'${PLATFORM_SYMBOLS_MAP}'")
 
-if(${XCODE_VERSION} VERSION_EQUAL 15.0)
-  # V4.5 specific workaround: Enforce the legacy Xcode linker to avoid incorrect
-  # assembly generation caused by known bugs in the modern linker shipped with
-  # Xcode 15.0. See issue #148792 for details.
+if("${CMAKE_OSX_ARCHITECTURES}" STREQUAL "x86_64" AND WITH_LEGACY_MACOS_X64_LINKER)
+  # Silence "no platform load command found in <static library>, assuming: macOS".
+  #
+  # NOTE: Using ld_classic costs minutes of extra linking time.
   string(APPEND PLATFORM_LINKFLAGS " -Wl,-ld_classic")
-elseif(${XCODE_VERSION} VERSION_GREATER_EQUAL 15.0)
-  if("${CMAKE_OSX_ARCHITECTURES}" STREQUAL "x86_64" AND WITH_LEGACY_MACOS_X64_LINKER)
-    # Silence "no platform load command found in <static library>, assuming: macOS".
-    #
-    # NOTE: Using ld_classic costs minutes of extra linking time.
-    string(APPEND PLATFORM_LINKFLAGS " -Wl,-ld_classic")
-  else()
-    # Silence "ld: warning: ignoring duplicate libraries".
-    #
-    # The warning is introduced with Xcode 15 and is triggered when the same library
-    # is passed to the linker multiple times. This situation could happen with either
-    # cyclic libraries, or some transitive dependencies where CMake might decide to
-    # pass library to the linker multiple times to force it re-scan symbols. It is
-    # not necessary for Xcode linker to ensure all symbols from library are used and
-    # it is corrected in CMake 3.29:
-    #    https://gitlab.kitware.com/cmake/cmake/-/issues/25297
-    string(APPEND PLATFORM_LINKFLAGS " -Xlinker -no_warn_duplicate_libraries")
+else()
+  # Silence "ld: warning: ignoring duplicate libraries".
+  #
+  # The warning is introduced with Xcode 15 and is triggered when the same library
+  # is passed to the linker multiple times. This situation could happen with either
+  # cyclic libraries, or some transitive dependencies where CMake might decide to
+  # pass library to the linker multiple times to force it re-scan symbols. It is
+  # not necessary for Xcode linker to ensure all symbols from library are used and
+  # it is corrected in CMake 3.29:
+  #    https://gitlab.kitware.com/cmake/cmake/-/issues/25297
+  string(APPEND PLATFORM_LINKFLAGS " -Xlinker -no_warn_duplicate_libraries")
 
-    # Silence: ld: warning: reducing alignment of section __DATA,__common from 0x8000
-    #          to 0x4000 because it exceeds segment maximum alignment
-    # The flag to silence this warning is only available on Xcode 26.4 and above.
-    if(${XCODE_VERSION} VERSION_GREATER_EQUAL 26.4)
-      string(APPEND PLATFORM_LINKFLAGS " -Xlinker -no_warn_reduced_section_align")
-    endif()
+  # Silence: ld: warning: reducing alignment of section __DATA,__common from 0x8000
+  #          to 0x4000 because it exceeds segment maximum alignment
+  # The flag to silence this warning is only available on Xcode 26.4 and above.
+  if(${XCODE_VERSION} VERSION_GREATER_EQUAL 26.4)
+    string(APPEND PLATFORM_LINKFLAGS " -Xlinker -no_warn_reduced_section_align")
   endif()
 endif()
 
