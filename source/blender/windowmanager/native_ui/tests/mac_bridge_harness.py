@@ -316,7 +316,6 @@ report = {"steps": []}
 subs = {}
 step = 0
 
-
 def finish(status):
     # ROUND7 U1 A2: an ID template drew a button without its part (Blender prints which).
     missing = getattr(lib, "WM_native_ui_template_id_parts_missing", None)
@@ -599,6 +598,16 @@ branding = {"menus": 0, "seen": set(), "unlisted": []}
 NOT_ON_IPAD = {"Release Notes", "Report a Bug", "Splash Screen", "About Blender", "Donate to Blender",
                "Support", "User Communities", "Get Involved"}
 walk_state = {}  # subscription -> (route, menu idname, depth); `None` once read
+branding.setdefault("projects", [])
+# ROUND7 U1 A6: what the shell never offers, as the build lists it (`prefix`, `operator`, `menu`).
+NEVER_OFFERED = {"prefix": [], "operator": [], "menu": []}
+if getattr(lib, "WM_native_ui_never_offered_text", None) is not None:
+    lib.WM_native_ui_never_offered_text.restype = ctypes.c_void_p
+    _pointer = lib.WM_native_ui_never_offered_text()
+    for _line in ctypes.string_at(_pointer).decode().splitlines():
+        _kind, _name = _line.split(" ", 1)
+        NEVER_OFFERED[_kind].append(_name)
+    lib.free(ctypes.c_void_p(_pointer))
 
 
 def walk_branding(mode):
@@ -653,6 +662,11 @@ def walk_branding(mode):
         for node in top.get("children", []):
             label = node.get("label") or ""
             params = node.get("params") or {}
+            # ROUND7 U1 A6: nothing of 5.x's projects is offered (absent, not greyed).
+            if (node.get("operator") or "") in NEVER_OFFERED["operator"] or \
+                    (node.get("operator") or "").startswith(tuple(NEVER_OFFERED["prefix"])) or \
+                    params.get("menu") in NEVER_OFFERED["menu"]:
+                branding["projects"].append("menu %s | %s" % (menu, label))
             if label in NOT_ON_IPAD:
                 branding["unlisted"].append("menu %s | %s (decision 35: not shown on iPad)" % (menu, label))
             if label == "Manual":
@@ -707,6 +721,9 @@ def tick_menus():
                     problems.append("the Help menu was not read (no Manual)")
                 if not branding.get("key_menus"):
                     problems.append("no menu a key opens was read (ROUND5 9E.4)")
+                if not NEVER_OFFERED["prefix"]:
+                    problems.append("this build lists nothing the shell never offers (ROUND7 U1 A6)")
+                problems += ["offered, but never offered: %s" % item for item in sorted(set(branding["projects"]))]
                 report["branding"] = {"menus_read": branding["menus"], "key_menus": branding.get("key_menus", []),
                                       "labels_with_blender": sorted(branding["seen"]),
                                       "unlisted": problems}

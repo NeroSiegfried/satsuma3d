@@ -180,6 +180,47 @@ bool is_action(Button &but)
          (but.rnaprop && ELEM(RNA_property_type(but.rnaprop), PROP_BOOLEAN, PROP_ENUM));
 }
 
+/* What the native shell never offers, in any menu it shows (the menu bar and the keys it gives,
+ * Search's walk, the context menus, Import and Export): 5.x's projects (ROUND7 R7-14, U1 A6). A
+ * project is a folder, which the app has no way yet to keep access to; Blender's own File menu in
+ * the Desktop Interface keeps them, as Blender draws it. By the operators' prefix, so that one a
+ * later release adds there is left out too; the operators about projects that live elsewhere and the
+ * menus that hold them by name. `bl_native_project_sweep.py` fails on an operator or menu about
+ * projects that is in neither. */
+static constexpr StringRefNull never_offered_prefix = "PROJECT_OT_";
+static const char *const never_offered_operators[] = {
+    "SCREEN_OT_project_settings_show",
+    "WM_OT_clear_recent_projects",
+};
+static const char *const never_offered_menus[] = {
+    "TOPBAR_MT_file_project",
+    "TOPBAR_MT_project",
+    "WM_MT_splash_project",
+};
+
+bool never_offered(Button &but)
+{
+  if (but.optype) {
+    const StringRef idname = but.optype->idname;
+    if (idname.startswith(never_offered_prefix)) {
+      return true;
+    }
+    for (const char *name : never_offered_operators) {
+      if (idname == name) {
+        return true;
+      }
+    }
+  }
+  if (MenuType *child = button_menutype_get(&but)) {
+    for (const char *name : never_offered_menus) {
+      if (STREQ(child->idname, name)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * What the iPad's menu bar leaves out: Blender's own windows, preferences and debugging, files
  * outside the document, and the regions the native interface replaces, which do nothing there or
@@ -321,6 +362,10 @@ void project(bContext *C,
     const bool submenu = is_submenu(but);
     const bool action = is_action(but);
     const bool disabled = but.flag & (BUT_DISABLED | BUT_INACTIVE);
+    if (never_offered(but)) {
+      /* Absent, not greyed: neither written nor run by its route (A6). */
+      continue;
+    }
     if (depth < path.size()) {
       if (identity(C, but) != path[depth]) {
         continue;
@@ -432,6 +477,20 @@ void project(bContext *C,
   CTX_store_set(C, previous);
 }
 }  // namespace
+
+/** What the native shell never offers (A6), for the sweep: lines `prefix <p>`, `operator <idname>`
+ * and `menu <idname>`. The caller frees the text with `free`. */
+extern "C" char *WM_native_ui_never_offered_text()
+{
+  std::string text = "prefix " + std::string(never_offered_prefix) + "\n";
+  for (const char *name : never_offered_operators) {
+    text += std::string("operator ") + name + "\n";
+  }
+  for (const char *name : never_offered_menus) {
+    text += std::string("menu ") + name + "\n";
+  }
+  return strdup(text.c_str());
+}
 
 static const char *native_context_menu_id(const bContext *C)
 {
