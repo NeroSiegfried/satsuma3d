@@ -3282,6 +3282,12 @@ _JOBS_NOT_STARTED = {
     "FILESEL_READDIR": "Blender's file browser reading a folder: listed when it runs; the iPad shows "
                        "no file browser of Blender's to start it from here",
     "ASSET_LIBRARY_LOAD": "an asset library loading: listed when it runs; ends by itself in a moment",
+    # 5.x's own (ROUND7 UF).
+    "ASSET_LIBRARY_GLOBAL_LISTING_LOAD": "the listing of every asset library (5.x): listed when it runs; "
+                                         "ends by itself in a moment",
+    "GENERATE_TEXTURE_CACHE": "Cycles' texture cache (5.x), made by its own operator for scenes with "
+                              "image textures: listed when it runs",
+    "SOUND_MIXDOWN": "a sound mixdown (a job since 5.x) needs sound, which the iPad has not (FILES-6)",
     "CLIP_BUILD_PROXY": "needs movie footage in a clip",
     "CLIP_TRACK_MARKERS": "needs movie footage in a clip",
     "CLIP_SOLVE_CAMERA": "needs tracked footage",
@@ -3809,7 +3815,7 @@ def _right_click(window, x, y):
 
 def _hold_places():
     rows = _touch_map()
-    buttons = [(where, int(kind), rect) for where, kind, _t, rect in rows if kind != "zone"]
+    buttons = [(where, kind, rect) for where, kind, _t, rect in rows if kind != "zone"]
     zones = {where: rect for where, kind, _t, rect in rows if kind == "zone"}
     places = []
     numbers = [r for w, k, r in buttons if w == "PROPERTIES WINDOW" and k == BUTTON_NUM]

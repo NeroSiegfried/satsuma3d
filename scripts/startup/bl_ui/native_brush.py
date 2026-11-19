@@ -24,7 +24,7 @@ _GREASE_PENCIL_MODES = {
 
 def _settings(context):
     from bl_ui.properties_paint_common import UnifiedPaintPanel
-    settings = UnifiedPaintPanel.paint_settings(context)
+    settings = UnifiedPaintPanel.paint_settings_from_active_tool(context)
     if settings is None or settings.brush is None:
         return None, None
     return settings, settings.brush

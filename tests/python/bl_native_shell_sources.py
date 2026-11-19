@@ -1257,6 +1257,7 @@ check(len(button_types) > 40 and all('case ButtonType::%s:\n      return "%s";' 
       "R7 A1: every ButtonType has its name for scripts, in a closed list")
 check(not re.search(r'@[A-Z_]+\+[A-Z_]+#-?\d', snapshots_text) and 'is a number; name it' in snapshots_text and
       not re.search(r'BUTTON_\w+(, \w+)* = -?\d', harness_text) and 'kind == -2' not in harness_text and
+      'int(kind)' not in harness_text and
       'std::to_string(int(button.type))' not in bridge_text,
       "R7 A1: check scripts and the harness name button types; a number is refused")
 

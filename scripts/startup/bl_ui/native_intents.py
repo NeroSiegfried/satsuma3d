@@ -944,7 +944,7 @@ def _owners(context):
 def _brush(context):
     try:
         from bl_ui.properties_paint_common import UnifiedPaintPanel
-        settings = UnifiedPaintPanel.paint_settings(context)
+        settings = UnifiedPaintPanel.paint_settings_from_active_tool(context)
     except (ImportError, AttributeError):
         return None
     return settings.brush if settings is not None else None
@@ -953,7 +953,7 @@ def _brush(context):
 def _brush_owner(context, identifier):
     """Where the brush's size, strength or color live: its own, or shared by all brushes."""
     from bl_ui.properties_paint_common import UnifiedPaintPanel
-    settings = UnifiedPaintPanel.paint_settings(context)
+    settings = UnifiedPaintPanel.paint_settings_from_active_tool(context)
     brush = settings.brush if settings else None
     if brush is None:
         return None
