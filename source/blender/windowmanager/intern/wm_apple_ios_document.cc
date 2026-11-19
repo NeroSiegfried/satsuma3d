@@ -505,7 +505,7 @@ void WM_apple_ios_memory_low(bContext *C)
    * changed since, the sequencer's frames, the movie cache and the generic memory cache. Not
    * while a job runs, which may be reading them (a render's textures). */
   int images = 0;
-  const bool job_running = WM_jobs_has_running(wm);
+  const bool job_running = WM_jobs_has_running(wm, nullptr, WM_JOB_TYPE_ANY);
   if (!job_running) {
     for (Image &image : bmain->images) {
       if (image.type == IMA_TYPE_IMAGE && image.source != IMA_SRC_GENERATED &&

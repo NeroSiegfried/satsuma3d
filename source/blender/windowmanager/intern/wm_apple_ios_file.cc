@@ -537,7 +537,7 @@ void WM_apple_ios_import_pending_add(const char *path)
 bool WM_apple_ios_import_file(bContext *C, const char *path)
 {
   wmWindowManager *wm = CTX_wm_manager(C);
-  wmWindow *win = wm ? static_cast<wmWindow *>(wm->windows.first) : nullptr;
+  wmWindow *win = wm ? wm->windows.first() : nullptr;
   bScreen *screen = win ? WM_window_get_active_screen(win) : nullptr;
   ScrArea *area = screen ? BKE_screen_find_big_area(screen, SPACE_VIEW3D, 0) : nullptr;
   ARegion *region = area ? BKE_area_find_region_type(area, RGN_TYPE_WINDOW) : nullptr;

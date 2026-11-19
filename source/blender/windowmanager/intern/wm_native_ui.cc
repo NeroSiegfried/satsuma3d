@@ -8195,7 +8195,7 @@ void WM_native_ui_flush_commands(bContext *C)
    * last job ends, each window is given one. */
   static bool bridge_jobs_were_running = false;
   if (wmWindowManager *wm = CTX_wm_manager(C)) {
-    const bool running = WM_jobs_has_running(wm);
+    const bool running = WM_jobs_has_running(wm, nullptr, WM_JOB_TYPE_ANY);
     if (bridge_jobs_were_running && !running) {
       for (wmWindow &win : wm->windows) {
         WM_event_add_mousemove(&win);
