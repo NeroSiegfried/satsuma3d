@@ -284,8 +284,19 @@ def decode_node(raw):
 decoded = [0]
 
 
+# ROUND7 UF-1: message-bus subscriptions that name an area no screen has. The shell's full-screen
+# toggles (a switch of interface, an opened file) moved the 3D View's region and freed the area
+# its tool refresh names; a message before the region drew again read and wrote the freed area.
+STALE_AREAS = getattr(lib, "WM_native_ui_test_stale_area_subscriptions", None)
+
+
 def pump():
     flush(bpy.context.as_pointer())
+    # Right after the commands, before Blender draws: what the shell's commands left.
+    stale = STALE_AREAS() if STALE_AREAS is not None else 0
+    if stale:
+        report.setdefault("problems", []).append(
+            "UF-1: %d message-bus subscription(s) name a freed area after the shell's commands" % stale)
     while True:
         handle = lib.WM_native_ui_take_updates()
         if not handle:
@@ -3736,12 +3747,21 @@ def tick_desk():
             desk_state["phase"] = "restore"
             return 0.1
         if phase == "restore":
+            # The mode in one pass, the way back from Focus Mode in the next (ROUND7 UF-1):
+            # leaving full screen frees the area the 3D View's tool refresh still names until the
+            # view draws again, and a mode change's message, handled at the end of the same pass
+            # whichever came first, then reads and writes the freed area (Blender 5.3.0's own;
+            # the cause of the first `desk` run's abort). The shell drops those subscriptions
+            # after its own toggles; a script that toggles with `bpy.ops` has to wait a pass.
+            if _desk_object().mode != 'OBJECT':
+                _desk_mode('OBJECT')
+            desk_state["phase"] = "restore screen"
+            return 0.3
+        if phase == "restore screen":
             window, area, region = _desk_only_area()
             if len(window.screen.areas) == 1:
                 with bpy.context.temp_override(window=window, area=area, region=region):
                     bpy.ops.screen.screen_full_area(use_hide_panels=True)
-            if _desk_object().mode != 'OBJECT':
-                _desk_mode('OBJECT')
             desk_state["phase"] = "next"
             return 0.6
         if phase == "back":

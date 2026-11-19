@@ -125,6 +125,9 @@
 #include "wm_gizmo_wmapi.hh"
 #include "wm_window.hh"
 
+#include "message_bus/intern/wm_message_bus_intern.hh"
+#include "message_bus/wm_message_bus.hh"
+
 #if defined(WITH_APPLE_CROSSPLATFORM) && APPLE_TARGET_IOS
 #  include "WM_apple_ios.hh"
 #  include "wm_apple_ios_file.hh"
@@ -6495,6 +6498,71 @@ void bridge_desktop_scale_set(bContext *C, const float scale)
   views::view_type_dirty("settings");
 }
 
+/**
+ * After the shell toggles full screen (ROUND7 UF-1). #ED_screen_state_toggle moves an editor's
+ * regions into another area (#ED_area_data_swap) and, on the way back, frees the full-screen
+ * area, but leaves the regions' message-bus subscriptions as they were. The 3D View's tool
+ * refresh (#WM_toolsystem_do_msg_notify_tag_refresh) names the area it was made in, so until the
+ * region draws again and subscribes anew, a message such as an object's mode reaches a freed
+ * area, which it reads and writes. That is Blender 5.3.0's own (5.1.2 has it too); the shell
+ * toggles full screen on every switch of interface and every opened file, so after its own
+ * toggles it drops the screen's subscriptions here, and each region makes them again when it
+ * draws, for the area it is in.
+ */
+static void bridge_screen_subscriptions_reset(bContext *C, wmWindow *win)
+{
+  wmWindowManager *wm = CTX_wm_manager(C);
+  bScreen *screen = win ? WM_window_get_active_screen(win) : nullptr;
+  if (wm == nullptr || screen == nullptr || wm->runtime->message_bus == nullptr) {
+    return;
+  }
+  for (ScrArea &area : screen->areabase) {
+    for (ARegion &region : area.regionbase) {
+      WM_msgbus_clear_by_owner(wm->runtime->message_bus, &region);
+      ED_region_tag_redraw(&region);
+    }
+  }
+}
+
+/** For the Mac harness (ROUND7 UF-1): how many message-bus subscriptions name, as their user
+ * data, an area that no window's screen has. Only the 3D View's tool refresh names an area; one
+ * that names a freed area is the use after free #bridge_screen_subscriptions_reset prevents. */
+extern "C" int WM_native_ui_test_stale_area_subscriptions()
+{
+  wmWindowManager *wm = G_MAIN ? G_MAIN->wm.first() : nullptr;
+  if (wm == nullptr || wm->runtime->message_bus == nullptr) {
+    return 0;
+  }
+  Set<const void *> areas;
+  for (wmWindow &win : wm->windows) {
+    for (const ScrArea &area : win.global_areas.areabase) {
+      areas.add(&area);
+    }
+    if (const bScreen *screen = WM_window_get_active_screen(&win)) {
+      for (const ScrArea &area : screen->areabase) {
+        areas.add(&area);
+      }
+    }
+  }
+  /* Areas of screens not shown (a maximized area's normal screen) are kept, not freed. */
+  for (const bScreen &screen : G_MAIN->screens) {
+    for (const ScrArea &area : screen.areabase) {
+      areas.add(&area);
+    }
+  }
+  int stale = 0;
+  for (wmMsgSubscribeKey &key : wm->runtime->message_bus->messages) {
+    for (wmMsgSubscribeValueLink &link : key.values) {
+      if (link.params.notify == WM_toolsystem_do_msg_notify_tag_refresh &&
+          !areas.contains(link.params.user_data))
+      {
+        stale++;
+      }
+    }
+  }
+  return stale;
+}
+
 /** Switch between the native interface and Blender's own, as on a Mac. */
 void bridge_interface_set(bContext *C, const bool desktop)
 {
@@ -6512,6 +6580,7 @@ void bridge_interface_set(bContext *C, const bool desktop)
   {
     /* Leave the full-screen 3D View for the screen's editors, headers and toolbars. */
     ED_screen_state_toggle(C, win, area, SCREENFULL);
+    bridge_screen_subscriptions_reset(C, win);
     area = bridge_find_view3d_area(WM_window_get_active_screen(win));
   }
   /* The navigation gizmo moves between the native bottom-right and Blender's top-right. */
@@ -6695,6 +6764,7 @@ static bool bridge_view3d_ensure(bContext *C, wmWindow *win, bScreen *screen)
     for (ScrArea &area : screen->areabase) {
       if (!ED_area_is_global(&area)) {
         ED_screen_full_restore(C, &area);
+        bridge_screen_subscriptions_reset(C, win);
         break;
       }
     }
@@ -6755,6 +6825,7 @@ void WM_native_ui_ensure_layout(bContext *C)
   }
   if (win != nullptr && screen != nullptr && area != nullptr && screen->state == SCREENNORMAL) {
     ED_screen_state_toggle(C, win, area, SCREENFULL);
+    bridge_screen_subscriptions_reset(C, win);
     bridge_gizmo_refresh_pending = true;
   }
   else if (win != nullptr && screen != nullptr && area != nullptr && screen->state == SCREENFULL) {

@@ -1627,4 +1627,27 @@ check('pressInterface' not in hold_d2 and 'interface_state = IOS_INTERFACE_HELD;
       'GHOST_ios_sticky_action_ended(window);' in buttons_d2,
       "R6 DESK-2: a hold on Blender's interface is a right-click if it lifts there, the control's drag if it moves")
 
+# ROUND7 UF-1: leaving full screen frees an area that the 3D View's region still names in its
+# message-bus subscriptions until it draws again (Blender 5.3.0's own, 5.1.2's too); a mode change
+# in the same pass then read and wrote the freed area. Every full-screen toggle of the iPad's own
+# code (every file it added) drops the screen's subscriptions right after, and the harness checks
+# after every pass of commands that no subscription names a freed area.
+REPO_UF1 = Path(__file__).resolve().parents[2]
+toggles_uf1 = []
+for path in sorted(REPO_UF1.glob('source/blender/**/*')):
+    if path.suffix not in ('.cc', '.mm') or not re.search(
+            r'(native|apple_ios|_ios\b|touch|pencil_hover)', path.name + str(path.parent)):
+        continue
+    code = c_code_only(path.read_text(encoding='utf-8'))
+    for match in re.finditer(r'\bED_screen_(state_toggle|full_restore|full_prevspace|full_newspace)\(', code):
+        end = code.find(';', match.end())
+        if 'bridge_screen_subscriptions_reset(' not in code[end:end + 160]:
+            toggles_uf1.append('%s:%d' % (path.name, code.count('\n', 0, match.start()) + 1))
+bridge_uf1 = c_code_only(bridge_text)
+check(not toggles_uf1 and bridge_uf1.count('bridge_screen_subscriptions_reset(C, win);') >= 3 and
+      'WM_msgbus_clear_by_owner(wm->runtime->message_bus, &region);' in bridge_uf1 and
+      'WM_native_ui_test_stale_area_subscriptions' in bridge_uf1,
+      "R7 UF-1: the shell's full-screen toggles leave no subscription naming a freed area (%s)" %
+      ', '.join(toggles_uf1))
+
 print('PASS: native shell sources ' + json.dumps(checks))
