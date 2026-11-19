@@ -255,7 +255,7 @@ if(WITH_APPLE_CROSSPLATFORM)
     external_embree
     external_openpgl
     external_openimagedenoise
-    openvdb
+    external_openvdb
     external_ffmpeg
     external_sndfile
     external_materialx
@@ -263,6 +263,42 @@ if(WITH_APPLE_CROSSPLATFORM)
     external_rubberband
     external_ceres
   )
+
+  # The iPad library set (ROUND7 U2): `release/ios/library_set.txt` says which folders are built
+  # here (`built <folder>`) and which are carried from the previous set (`carried ...`; R7-12).
+  # `apple_runtime_rebuilt` builds the first, `apple_runtime_harvest` composes the set in
+  # HARVEST_TARGET from them and the previous set (APPLE_LIBRARY_SET_CARRY_FROM) and stamps it.
+  set(APPLE_LIBRARY_SET_RECORD ${CMAKE_SOURCE_DIR}/../../release/ios/library_set.txt)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${APPLE_LIBRARY_SET_RECORD})
+  set(APPLE_LIBRARY_SET_CARRY_FROM "" CACHE PATH
+    "The previous iPad library set (a git checkout), for the folders library_set.txt carries")
+  file(STRINGS ${APPLE_LIBRARY_SET_RECORD} _apple_built_lines REGEX "^built ")
+  set(_apple_rebuilt_targets)
+  foreach(_line ${_apple_built_lines})
+    string(REGEX REPLACE "^built +([^ ]+).*$" "\\1" _folder "${_line}")
+    if(_folder STREQUAL "python")
+      list(APPEND _apple_rebuilt_targets external_python external_numpy)
+    elseif(_folder STREQUAL "fftw3")
+      list(APPEND _apple_rebuilt_targets external_fftw)
+    elseif(TARGET external_${_folder})
+      list(APPEND _apple_rebuilt_targets external_${_folder})
+    else()
+      # A folder built as part of another library (x265_10, x265_12): its target is the record's
+      # other `built` line.
+      message(STATUS "library_set.txt: ${_folder} has no target of its own")
+    endif()
+  endforeach()
+  add_custom_target(apple_runtime_rebuilt DEPENDS ${_apple_rebuilt_targets})
+  add_custom_target(apple_runtime_harvest
+    COMMAND ${CMAKE_COMMAND} -E env CMAKE_DEPS_CROSSCOMPILE_BUILDDIR=${CMAKE_DEPS_CROSSCOMPILE_BUILDDIR}
+      python3 ${CMAKE_SOURCE_DIR}/../../release/ios/harvest_library_set.py
+        --release ${LIBDIR}
+        --libdir ${HARVEST_TARGET}
+        --carry-from ${APPLE_LIBRARY_SET_CARRY_FROM}
+    VERBATIM
+  )
+  unset(_apple_built_lines)
+  unset(_apple_rebuilt_targets)
 endif()
 
 # Keep these last.

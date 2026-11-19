@@ -15,7 +15,10 @@ the commit an archive names). Then:
 1. identity: the folder is the recorded set. `identity git <commit>`: the folder is a git checkout
    at that commit with no changes to tracked files. `identity stamp <id>`: the folder holds
    `.satsuma_library_set` naming that id (written by `stamp_library_set.py` when a set is built
-   here). A folder that is neither fails.
+   here). A folder that is neither fails. When the record says where each folder comes from
+   (`built <folder>`, `carried <folder> from <commit> because <reason>`; R7-12), the stamp's lines
+   must say the same, every recorded library's folder must have such a line, and every folder in
+   the set must be accounted for.
 2. versions: every recorded library's folder is in the set, and its version is the source's pin;
    each mismatch is printed. A library with a `kept <name> because <text>` line is printed as kept
    and passes (R7-12).
@@ -56,7 +59,7 @@ def read_source(root, commit, path):
 
 
 def parse_record(text):
-    record = {'identity': None, 'from': None, 'libraries': [], 'kept': {}}
+    record = {'identity': None, 'from': None, 'libraries': [], 'kept': {}, 'built': [], 'carried': {}}
     for number, line in enumerate(text.splitlines(), 1):
         line = line.strip()
         if not line or line.startswith('#'):
@@ -74,6 +77,19 @@ def parse_record(text):
             if len(parts) != 4:
                 raise Unreadable('%s:%d: `library <name> <folder> <PIN_VARIABLE> <version>`' % (RECORD, number))
             record['libraries'].append(tuple(parts))
+        elif word == 'built':
+            folder = rest.strip()
+            if not folder or ' ' in folder or folder in record['built'] or folder in record['carried']:
+                raise Unreadable('%s:%d: `built <folder>`, once per folder' % (RECORD, number))
+            record['built'].append(folder)
+        elif word == 'carried':
+            head, _, why = rest.partition(' because ')
+            parts = head.split()
+            if len(parts) != 3 or parts[1] != 'from' or not why.strip() or \
+                    parts[0] in record['built'] or parts[0] in record['carried']:
+                raise Unreadable('%s:%d: `carried <folder> from <commit> because <reason>`, once per folder'
+                                 % (RECORD, number))
+            record['carried'][parts[0]] = (parts[2], why.strip())
         elif word == 'kept':
             name, _, why = rest.partition(' because ')
             if not name.strip() or not why.strip():
@@ -87,7 +103,42 @@ def parse_record(text):
     for name in record['kept']:
         if name not in names:
             raise Unreadable('%s: `kept %s` names no recorded library' % (RECORD, name))
+    if record['built'] or record['carried']:
+        if record['identity'][0] != 'stamp':
+            raise Unreadable('%s: `built` and `carried` lines describe a set built here (`identity stamp`)' % RECORD)
+        accounted = set(record['built']) | set(record['carried'])
+        unaccounted = sorted({folder for _name, folder, _variable, _version in record['libraries']} - accounted)
+        if unaccounted:
+            raise Unreadable('%s: no `built` or `carried` line for %s' % (RECORD, ', '.join(unaccounted)))
     return record
+
+
+def origin_problems(libdir, record):
+    """What the stamp and the folder say against the record's `built` and `carried` lines."""
+    if not (record['built'] or record['carried']) or record['identity'][0] != 'stamp':
+        return []
+    stamp = Path(libdir) / STAMP
+    if not stamp.is_file():
+        return []  # identity_problem says so
+    said = {}
+    for line in stamp.read_text(encoding='utf-8').splitlines():
+        parts = line.split()
+        if parts[:1] == ['built'] and len(parts) == 2:
+            said[parts[1]] = ('built', None)
+        elif parts[:1] == ['carried'] and len(parts) == 4 and parts[2] == 'from':
+            said[parts[1]] = ('carried', parts[3])
+    wanted = {folder: ('built', None) for folder in record['built']}
+    wanted.update({folder: ('carried', commit) for folder, (commit, _why) in record['carried'].items()})
+    problems = []
+    for folder in sorted(set(wanted) | set(said)):
+        if wanted.get(folder) != said.get(folder):
+            problems.append('%s: the record says %s, the stamp says %s' % (
+                folder, ' '.join(filter(None, wanted.get(folder, ('nothing',)))),
+                ' '.join(filter(None, said.get(folder, ('nothing',))))))
+    present = {path.name for path in Path(libdir).iterdir() if path.is_dir() and not path.name.startswith('.')}
+    for folder in sorted(present - set(wanted)):
+        problems.append('%s: a folder in the set that no `built` or `carried` line accounts for' % folder)
+    return problems
 
 
 def parse_pins(text):
@@ -96,17 +147,18 @@ def parse_pins(text):
 
 
 def identity_problem(libdir, identity):
+    # `--no-optional-locks`: reading a set that is someone else's checkout never rewrites its index.
     kind, value = identity
     if kind == 'git':
-        top = subprocess.run(['git', '-C', str(libdir), 'rev-parse', '--show-toplevel'],
+        top = subprocess.run(['git', '--no-optional-locks', '-C', str(libdir), 'rev-parse', '--show-toplevel'],
                              capture_output=True, text=True)
         if top.returncode != 0 or os.path.realpath(top.stdout.strip()) != os.path.realpath(libdir):
             return 'the folder is not a git checkout of its own, so it cannot be set %s' % value[:11]
-        head = subprocess.run(['git', '-C', str(libdir), 'rev-parse', 'HEAD'],
+        head = subprocess.run(['git', '--no-optional-locks', '-C', str(libdir), 'rev-parse', 'HEAD'],
                               capture_output=True, text=True).stdout.strip()
         if head != value:
             return 'the folder is at commit %s, the record names %s' % (head[:11], value[:11])
-        changes = subprocess.run(['git', '-C', str(libdir), 'status', '--porcelain', '--untracked-files=no'],
+        changes = subprocess.run(['git', '--no-optional-locks', '-C', str(libdir), 'status', '--porcelain', '--untracked-files=no'],
                                  capture_output=True, text=True).stdout.strip()
         if changes:
             return 'the folder is at %s but its files are changed (%d)' % (value[:11], len(changes.splitlines()))
@@ -139,6 +191,11 @@ def check(libdir, root, commit=None, out=print):
     if problem:
         out('FAIL: %s' % problem)
         problems += 1
+    for problem in origin_problems(libdir, record):
+        out('FAIL: %s' % problem)
+        problems += 1
+    if record['built'] or record['carried']:
+        out('Origins: %d folders built here, %d carried from the old set' % (len(record['built']), len(record['carried'])))
     missing_pins = []
     mismatches, kept = 0, 0
     for name, folder, variable, version in record['libraries']:

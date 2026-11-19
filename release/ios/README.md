@@ -27,6 +27,79 @@ a separate host-tool build directory, and set `LIBDIR` to the rebuilt iOS
 libraries. Keep device and simulator library/build directories separate: both
 use ARM64, but their binaries are not interchangeable.
 
+## Rebuilding the iPad Library Set (ROUND7 U2)
+
+`release/ios/library_set.txt` is the record of the set this source is built with: its identity,
+the version of every library the app links, and for each of its folders whether it is **built** by
+this builder or **carried** unchanged from the previous set (a git checkout at a named commit, with
+the reason that is sound). A folder is built when its pin, its recipe, a patch of it, or a library
+built into it or that it is compiled against changed (ROUND7 R7-12). The Draco, meshoptimizer, KTX,
+Jolt and OpenTimelineIO libraries of 5.2/5.3 are not in the set (R7-13).
+
+**Host tools** (Homebrew, nothing else upgraded; remove them with `brew uninstall` when done):
+
+    HOMEBREW_NO_AUTO_UPDATE=1 brew install automake libtool yasm dos2unix bison meson
+
+`bison` is keg-only and is found at `/opt/homebrew/opt/bison`. `meson` brings Homebrew's newest
+Python as its own interpreter; if it takes the `python3` link, put the previous one back with
+`brew unlink python@<new> && brew unlink python@<old> && brew link python@<old>`. The builder also
+needs `autoconf`, `flex`, `ninja`, `pkg-config` and `tclsh` (Xcode and earlier Homebrew installs
+had them here).
+
+**The host side needs no LLVM.** The iPad set needs from the Mac only Python 3.13 with Meson,
+meson-python and Cython (cross-compiling Python, NumPy and the Meson builds), the `brotli` tool and
+NASM. ISPC is not needed: on iOS, OpenImageDenoise builds its Metal device only and Embree has no
+ISPC, so nothing in `apple_runtime_dependencies` reaches `external_ispc` or `external_llvm`. The
+host build is the same builder, configured for macOS, building only those targets (about 25 minutes
+here):
+
+    WS=<a folder without spaces>
+    SRC=<this checkout>
+    cmake -S $SRC/build_files/build_environment -B $WS/deps_host/deps_arm64 \
+      -DAPPLE_TARGET_DEVICE=macos -DHARVEST_TARGET=$WS/deps_host/harvest \
+      -DPACKAGE_DIR=$WS/deps_ios/packages -DPACKAGE_USE_UPSTREAM_SOURCES=OFF \
+      -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+    make -C $WS/deps_host/deps_arm64 -j6 external_python external_python_site_packages \
+      external_cython external_brotli external_nasm
+
+`PACKAGE_USE_UPSTREAM_SOURCES=OFF` is the builder's own switch for Blender's mirror
+(`projects.blender.org/blender/lib-source`, branch `blender-v5.3-release`): every source comes from
+there and every hash is checked at configure. It is needed at least for xz, whose upstream address
+(`tukaani.org`) is gone. `external_python_site_packages` fetches its pinned sources from PyPI.
+
+**The device libraries and the set:**
+
+    cmake -S $SRC/build_files/build_environment -B $WS/deps_ios \
+      -DAPPLE_TARGET_DEVICE=ios -DHARVEST_TARGET=$WS/lib_ios_arm64 \
+      -DPACKAGE_DIR=$WS/deps_ios/packages -DPACKAGE_USE_UPSTREAM_SOURCES=OFF \
+      -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+      -DCMAKE_DEPS_CROSSCOMPILE_BUILDDIR=$WS/deps_host \
+      -DAPPLE_LIBRARY_SET_CARRY_FROM=<the previous set: lib-ios_arm64 at the record's commit>
+    make -C $WS/deps_ios -j4 apple_runtime_rebuilt
+    make -C $WS/deps_ios apple_runtime_harvest
+    release/ios/check_library_set.py --libdir $WS/lib_ios_arm64
+
+`apple_runtime_rebuilt` builds the record's `built` folders (and what they need);
+`apple_runtime_harvest` runs `release/ios/harvest_library_set.py`: it lays the set out as the
+builder's `Release` folder is (which is what the app's configure reads), carries the other folders
+from the previous set, makes the CMake and pkg-config files relative, keeps this Mac's paths out of
+the text files the app ships, and ends by stamping the set (`stamp_library_set.py`). The check then
+compares the stamp with the record. The previous set is
+`https://projects.blender.org/WilliamReynish/lib-ios_arm64.git` (branch `python-3.13`) at the
+commit the record names. Without it, `apple_runtime_dependencies` builds every runtime library, but
+that set is not the one the record names.
+
+After the set: `release/ios/build_numpy_ios.sh` and `release/ios/build_oidn_ios.sh` (below) take
+`TARGET_PYTHON` / `PREBUILT` from it and `HOST_PYTHON=$WS/deps_host/deps_arm64/Release/python/bin/python3.13`.
+
+**iOS patches follow upstream's.** Where upstream patches a library, the recipe applies upstream's
+patch first and then an `*_ios*.diff` that holds only the iOS part (Embree, FFmpeg, ISPC,
+OpenImageIO, x265, OpenImageDenoise, Rubber Band). `tests/ios/test_ios_patches.py` fails when a
+recipe applies its iOS patch in place of upstream's, or when an iOS patch repeats a hunk of
+upstream's. The exceptions are LLVM, OSL and USD, which are not in the app: their `*_ios.diff`
+still replace upstream's patches and **stand at Blender 5.1.2's versions** (they do not apply to
+5.3.0's LLVM 22.1.7, OSL 1.15.6.0 and USD 26.08; ROUND7 T5.4).
+
 ## Configure a New iOS Build Folder (ROUND7 U1 B2)
 
 One command configures an empty build folder from the source and the iOS library folder alone
