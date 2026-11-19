@@ -1,0 +1,13 @@
+# The Blender releases this branch holds (ROUND7 U1 B3, P1). Read by `check_publishable.sh`.
+#
+#     release <tag> <commit> [synthetic <commit>]
+#
+# A commit reachable from a recorded release's commit is upstream's: it is not held to the owner's
+# identity and its change is not read. Every other commit is, the synthetic and record commits
+# included. `synthetic` names the commit whose tree was made exactly the release's for the step to
+# it (ROUND7 R7-2, the trial's T2 recipe): its own change is the release's and is not read, and the
+# check fails unless its tree is byte-identical to the release's (P4). The files that differ from
+# the newest release are read whole for large-file pointers and private strings (P3).
+release v5.1.2 ec6e62d40fa9e9d1bea33ad5d00148c99a4f0832
+release v5.2.4 cd5dc428cce1993a4b35986f227c6a24e42a365c synthetic fb2a91f8252e76a5b953a8bbdc711ea0b16474f4
+release v5.3.0 02f0899d78e374b63e7181d9061e1f7ab03419cc synthetic 15fe23733bae4a59f537199dac13dfdbbf8c40e0

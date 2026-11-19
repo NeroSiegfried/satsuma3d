@@ -22,6 +22,13 @@
 #    ids and device ids in the local provisioning profiles. Those are read here, from the Mac,
 #    and never written anywhere.
 #
+# Where the branch holds Blender releases (ROUND7 U1 B3), `release/ios/upstream_base.txt` at <tip>
+# records them (P1): a commit reachable from a recorded release is upstream's and is not held to the
+# owner's identity, nor is its change read (P2); the files that differ from the newest recorded
+# release are read whole for Git LFS pointers and private strings, and each other commit's own change
+# as above, except a recorded synthetic commit (P3), whose tree must be byte-identical to its
+# release's or the check fails (P4). Without that file the range is <base>..<tip> as always.
+#
 # Exits 0 when everything passes, 1 otherwise, printing each problem.
 
 set -u
@@ -43,13 +50,58 @@ fail() {
   failures=$((failures + 1))
 }
 
-commits="$(git rev-list "$base..$tip")"
-count="$(printf '%s\n' "$commits" | grep -c .)"
-echo "Checking $count commits above $base"
+# P1: the recorded upstream releases, if any.
+releases="" synthetics="" newest=""
+record="$(git show "$tip:release/ios/upstream_base.txt" 2>/dev/null || true)"
+if [ -n "$record" ]; then
+  while read -r word tag release_commit kind synthetic rest; do
+    case "$word" in ''|'#'*) continue ;; esac
+    if [ "$word" != release ] || [ -z "$tag" ] || [ -z "$release_commit" ] ||
+        { [ -n "$kind" ] && { [ "$kind" != synthetic ] || [ -z "$synthetic" ]; }; } || [ -n "$rest" ]; then
+      fail "upstream_base.txt: not \`release <tag> <commit> [synthetic <commit>]\`: $word $tag $release_commit $kind $synthetic $rest"
+      continue
+    fi
+    if ! git rev-parse --verify --quiet "$release_commit^{commit}" >/dev/null ||
+        ! git merge-base --is-ancestor "$release_commit" "$tip"; then
+      fail "upstream_base.txt: release $tag ($release_commit) is not in this history"
+      continue
+    fi
+    releases="$releases $release_commit"
+    newest="$release_commit"
+    if [ -n "$synthetic" ]; then
+      # P4: nothing can hide in a synthetic step.
+      if ! git rev-parse --verify --quiet "$synthetic^{commit}" >/dev/null ||
+          ! git merge-base --is-ancestor "$synthetic" "$tip"; then
+        fail "upstream_base.txt: the synthetic step to $tag ($synthetic) is not in this history"
+      elif [ "$(git rev-parse "$synthetic^{tree}")" != "$(git rev-parse "$release_commit^{tree}")" ]; then
+        fail "the synthetic step to $tag ($(git rev-parse --short "$synthetic")) does not have exactly $tag's tree"
+      else
+        synthetics="$synthetics $(git rev-parse "$synthetic")"
+      fi
+    fi
+  done <<EOF_RECORD
+$record
+EOF_RECORD
+fi
+
+if [ -n "$releases" ]; then
+  # P2: every commit above <base> not reachable from a recorded release.
+  # shellcheck disable=SC2086
+  commits="$(git rev-list "$tip" --not "$base" $releases)"
+  upstream="$(( $(git rev-list --count "$base..$tip") - $(printf '%s\n' "$commits" | grep -c .) ))"
+  count="$(printf '%s\n' "$commits" | grep -c .)"
+  echo "Recorded releases:$(printf '%s\n' "$record" | awk '$1 == "release" {printf " %s", $2}'); synthetic steps: $(echo $synthetics | wc -w | tr -d ' ')"
+  echo "Checking $count commits above $base that are not upstream's ($upstream upstream commits not held to the identity)"
+else
+  commits="$(git rev-list "$base..$tip")"
+  count="$(printf '%s\n' "$commits" | grep -c .)"
+  echo "Checking $count commits above $base"
+fi
 
 # 1. Git LFS.
 lfs_checked=0
 for commit in $commits; do
+  case " $synthetics " in *" $commit "*) continue ;; esac
   git diff-tree --no-commit-id -r --diff-filter=AMT --no-renames --raw "$commit" |
     while IFS= read -r line; do
       blob="$(printf '%s' "$line" | awk '{print $4}')"
@@ -71,6 +123,19 @@ if [ -s "${TMPDIR:-/tmp}/check_publishable_lfs.$$" ]; then
 fi
 rm -f "${TMPDIR:-/tmp}/check_publishable_lfs.$$"
 echo "Git LFS: $lfs_checked commits read"
+if [ -n "$newest" ]; then
+  # P3: what the tree holds beyond the newest release, read whole at <tip>.
+  pointers=0
+  for path in $(git diff --name-only --diff-filter=AMT "$newest" "$tip"); do
+    size="$(git cat-file -s "$tip:$path" 2>/dev/null || echo 0)"
+    if [ "$size" -lt 1024 ] &&
+        git cat-file -p "$tip:$path" 2>/dev/null | head -n 1 | grep -q '^version https://git-lfs'; then
+      fail "$path differs from the newest release and is a Git LFS pointer"
+      pointers=$((pointers + 1))
+    fi
+  done
+  echo "Git LFS: the files that differ from the newest release read ($pointers pointers)"
+fi
 
 # 2. Identity.
 email="$(git config user.email)"
@@ -78,7 +143,11 @@ case "$email" in
   *@users.noreply.github.com) ;;
   *) fail "the repository's user.email is not a GitHub no-reply address" ;;
 esac
-others="$(git log --format='%h %ae%n%h %ce' "$base..$tip" | awk -v email="$email" '$2 != email')"
+others=""
+if [ -n "$commits" ]; then
+  # shellcheck disable=SC2086
+  others="$(git log --no-walk=unsorted --format='%h %ae%n%h %ce' $commits | awk -v email="$email" '$2 != email')"
+fi
 if [ -n "$others" ]; then
   printf '%s\n' "$others" | while IFS= read -r line; do
     echo "FAIL: commit ${line%% *} has an author or committer other than user.email"
@@ -113,7 +182,7 @@ done
 sort -u -o "$patterns" "$patterns"
 echo "Private strings: $(grep -c . "$patterns") gathered from this Mac"
 
-files="$(git diff --name-only --diff-filter=AMT "$base" "$tip")"
+files="$(git diff --name-only --diff-filter=AMT "${newest:-$base}" "$tip")"
 if [ -n "$files" ]; then
   hits="$(printf '%s\n' "$files" | tr '\n' '\0' |
     xargs -0 git grep -l -F -f "$patterns" "$tip" -- 2>/dev/null | sed "s/^$tip://")"
