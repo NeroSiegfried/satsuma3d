@@ -6940,7 +6940,7 @@ extern "C" bool WM_native_ui_touch_window_query(int r_values[4])
 extern "C" char *WM_native_ui_escape_cancel_operators()
 {
   std::string text;
-  wmWindowManager *wm = static_cast<wmWindowManager *>(G_MAIN->wm.first);
+  wmWindowManager *wm = G_MAIN->wm.first();
   for (wmOperatorType *ot : WM_operatortypes_registered_get()) {
     if (ot->modalkeymap == nullptr || wm == nullptr) {
       continue;
