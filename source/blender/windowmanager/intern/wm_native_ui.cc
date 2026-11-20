@@ -6521,18 +6521,19 @@ void bridge_desktop_scale_set(bContext *C, const float scale)
 }
 
 /* -------------------------------------------------------------------- */
-/** \name Message-bus subscriptions that name a freed area (ROUND7 UF-1, UF-2)
+/** \name Message-bus subscriptions that name a freed area (ROUND7 UF-1, UF-2, UP-1)
  *
  * Two kinds of message-bus subscription keep an area as their user data while a region owns
  * them: the 3D View's tool refresh (#WM_toolsystem_do_msg_notify_tag_refresh) and the File
  * Browser's area refresh (#ED_area_do_msg_notify_tag_refresh). #ED_screen_state_toggle moves
- * regions between areas (#ED_area_data_swap) and, leaving full screen, frees the full-screen
- * area; the moved region keeps its subscriptions until it draws again. A message handled before
- * that, such as an object's mode, reads the freed area and writes into it. That is Blender
- * 5.3.0's own (5.1.2 has it too), reached by every full-screen toggle: the shell's, Blender's own
- * maximize and Focus Mode, Back to Previous, and the full-screen temporary editors. The guard
- * is one: #WM_native_ui_msgbus_guard runs where messages are handled, before
- * #WM_msgbus_handle, and points each such subscription at the area its region is in now, or
+ * regions between areas (#ED_area_data_swap). Leaving full screen frees the full-screen area,
+ * entering it leaves the old area in the screen it hides. The moved region keeps its
+ * subscriptions until it draws again. Blender 5.3.0's notifiers read the stored area, so a message
+ * handled before that draw, such as an object's mode, read and wrote a freed area, or with two
+ * windows passed a null window on. UP-1 fixed both notifiers in this tree: they find the area
+ * from the region. The guard stays as a second layer for subscriptions upstream may add later:
+ * #WM_native_ui_msgbus_guard runs where messages are handled, before #WM_msgbus_handle, and
+ * points each such subscription whose area is not the one its region is in now at that area, or
  * drops it when its region is in none.
  * \{ */
 
@@ -6552,8 +6553,8 @@ struct MsgbusGuardStats {
   std::atomic<int> checked = 0;
   std::atomic<int> retargeted = 0;
   std::atomic<int> dropped = 0;
-  /** With #msgbus_guard_verify: subscriptions naming a freed area found when a message was about
-   * to be handled, after the guard. Never more than 0. */
+  /** With #msgbus_guard_verify: subscriptions naming an area other than their region's, found
+   * when a message was about to be handled, after the guard. Never more than 0. */
   int violations = 0;
   double seconds = 0.0;
   /** The guard's first act is said in the session's log once; what it did in all, at the session's
@@ -6565,16 +6566,13 @@ MsgbusGuardStats msgbus_guard_stats;
 /** Set by the Mac harness: recount after the guard in every pass that handles a message. */
 bool msgbus_guard_verify = false;
 
-/** Every area a window shows or a screen keeps, with the area each shown region is in. */
-void msgbus_live_areas(Main *bmain,
-                       wmWindowManager *wm,
-                       Set<const void *> &r_areas,
-                       Map<const void *, ScrArea *> &r_region_areas)
+/** The area each region is in now, over every area a window shows or a screen keeps. */
+Map<const void *, ScrArea *> msgbus_region_areas(Main *bmain, wmWindowManager *wm)
 {
+  Map<const void *, ScrArea *> region_areas;
   auto add = [&](ScrArea &area) {
-    r_areas.add(&area);
     for (ARegion &region : area.regionbase) {
-      r_region_areas.add(&region, &area);
+      region_areas.add(&region, &area);
     }
   };
   for (wmWindow &win : wm->windows) {
@@ -6587,17 +6585,25 @@ void msgbus_live_areas(Main *bmain,
       add(area);
     }
   }
+  return region_areas;
+}
+
+/** A subscription of the two kinds whose area is not the one its region is in now: freed, or
+ * still alive in a screen no window shows (UP-1: maximize with two windows). */
+bool msgbus_area_stale(const wmMsgSubscribeValue &params,
+                       const Map<const void *, ScrArea *> &region_areas)
+{
+  return msgbus_names_area(params) &&
+         region_areas.lookup_default(params.owner, nullptr) != params.user_data;
 }
 
 int msgbus_stale_count(Main *bmain, wmWindowManager *wm)
 {
-  Set<const void *> areas;
-  Map<const void *, ScrArea *> region_areas;
-  msgbus_live_areas(bmain, wm, areas, region_areas);
+  const Map<const void *, ScrArea *> region_areas = msgbus_region_areas(bmain, wm);
   int stale = 0;
   for (wmMsgSubscribeKey &key : wm->runtime->message_bus->messages) {
     for (wmMsgSubscribeValueLink &link : key.values) {
-      if (msgbus_names_area(link.params) && !areas.contains(link.params.user_data)) {
+      if (msgbus_area_stale(link.params, region_areas)) {
         stale++;
       }
     }
@@ -6618,9 +6624,7 @@ void WM_native_ui_msgbus_guard(bContext *C)
   }
   const double start = BLI_time_now_seconds();
   msgbus_guard_stats.passes++;
-  Set<const void *> areas;
-  Map<const void *, ScrArea *> region_areas;
-  msgbus_live_areas(bmain, wm, areas, region_areas);
+  const Map<const void *, ScrArea *> region_areas = msgbus_region_areas(bmain, wm);
   Vector<void *> owners_to_drop;
   for (wmMsgSubscribeKey &key : mbus->messages) {
     for (wmMsgSubscribeValueLink &link : key.values) {
@@ -6628,7 +6632,7 @@ void WM_native_ui_msgbus_guard(bContext *C)
         continue;
       }
       msgbus_guard_stats.checked++;
-      if (areas.contains(link.params.user_data)) {
+      if (!msgbus_area_stale(link.params, region_areas)) {
         continue;
       }
       /* The region moved: the message is for the area it is in now. */
@@ -6686,8 +6690,9 @@ extern "C" void WM_native_ui_msgbus_guard_report(const char *when, const bool al
           .c_str());
 }
 
-/** For the Mac harness (ROUND7 UF-1): how many message-bus subscriptions name, as their user
- * data, an area that no window or screen has, now. Between a full-screen toggle and the end of
+/** For the Mac harness (ROUND7 UF-1, UP-1): how many message-bus subscriptions name, as their
+ * user data, an area that is not the one their region is in now (freed, or in a hidden screen).
+ * Between a full-screen toggle and the end of
  * the pass this may be more than 0; #WM_native_ui_msgbus_guard makes it 0 before any message is
  * handled. */
 extern "C" int WM_native_ui_test_stale_area_subscriptions()

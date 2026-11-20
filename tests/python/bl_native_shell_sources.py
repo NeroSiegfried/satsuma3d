@@ -1634,7 +1634,9 @@ check('pressInterface' not in hold_d2 and 'interface_state = IOS_INTERFACE_HELD;
 # maximize, Focus Mode, Back to Previous, the full-screen temporary editors), one guard mends the
 # subscriptions where messages are handled: `WM_native_ui_msgbus_guard` right before the only
 # `WM_msgbus_handle`. No caller resets subscriptions beside it, and every subscription that keeps
-# an area as its user data has a notify the guard knows.
+# an area as its user data has a notify the guard knows. UP-1: Blender's two notifiers now find the
+# area from the region in this tree; the guard stays as a second layer, and it mends a subscription
+# whose area is not the one its region is in now (a freed area, or one alive in a hidden screen).
 REPO_UF2 = Path(__file__).resolve().parents[2]
 events_uf2 = c_code_only((REPO_UF2 / 'source/blender/windowmanager/intern/wm_event_system.cc').read_text(
     encoding='utf-8'))
@@ -1660,16 +1662,20 @@ guard_body_uf2 = bridge_uf2[bridge_uf2.find('void WM_native_ui_msgbus_guard(bCon
 guard_body_uf2 = guard_body_uf2[:guard_body_uf2.find('\n}\n')]
 names_uf2 = bridge_uf2[bridge_uf2.find('bool msgbus_names_area('):]
 names_uf2 = names_uf2[:names_uf2.find('\n}\n')]
+stale_up1 = bridge_uf2[bridge_uf2.find('bool msgbus_area_stale('):]
+stale_up1 = stale_up1[:stale_up1.find('\n}\n')]
 unknown_uf2 = ['%s: %s' % (name, notify) for name, notify in area_notifies_uf2
                if notify is None or notify not in names_uf2]
 check(handle_at_uf2 >= 0 and guard_at_uf2 >= 0 and
       handle_at_uf2 - guard_at_uf2 < 400 and not handlers_uf2 and
       'bridge_screen_subscriptions_reset' not in bridge_uf2 and
       bridge_uf2.count('WM_msgbus_clear_by_owner(') == guard_body_uf2.count('WM_msgbus_clear_by_owner(') and
-      not resets_uf2 and len(area_notifies_uf2) >= 2 and not unknown_uf2,
-      "R7 UF-2: one guard, where messages are handled, mends every subscription naming a freed area "
-      "(other handlers %s, resets beside it %s, area notifies it does not know %s)" %
-      (handlers_uf2, resets_uf2, unknown_uf2))
+      not resets_uf2 and len(area_notifies_uf2) >= 2 and not unknown_uf2 and
+      'msgbus_area_stale(link.params, region_areas)' in guard_body_uf2 and
+      'region_areas.lookup_default(params.owner, nullptr) != params.user_data' in stale_up1,
+      "R7 UF-2, UP-1: one guard, where messages are handled, mends every subscription naming an "
+      "area other than its region's (other handlers %s, resets beside it %s, area notifies it does "
+      "not know %s)" % (handlers_uf2, resets_uf2, unknown_uf2))
 
 # ROUND6 DESK-3 (A6, A7, H6, H7, D6): typing reaches everything Blender draws. A field's text reaches
 # Blender on every change (null-safe, the cursor at its end, live updates only where the button asks);
