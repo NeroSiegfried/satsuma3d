@@ -73,7 +73,12 @@ EXEC_CALLS = {
         'after the close-file dialog of its own invoke, which routes before it on iOS',
     ('source/blender/windowmanager/intern/wm_files.cc', 'WM_OT_save_mainfile'):
         'the overwrite and close-file dialogs\' Save, reached from invokes that route before them '
-        'on iOS',
+        'on iOS; and (5.3) the save-modified-images dialog\'s Save from save_as_mainfile\'s exec, '
+        'which a loaded document never shows (see test_modified_images_never_asked_in_a_document)',
+    ('source/blender/editors/space_project/project_ops.cc', 'WM_OT_read_homefile'):
+        '5.3\'s projects: Open and Close start a new file by this exec. In a document window both '
+        'are refused first, in invoke and exec (project_refused_in_document), and the File menu '
+        'does not offer projects on the iPad (ROUND7 U4d)',
     ('source/blender/editors/asset/intern/asset_ops.cc', 'WM_OT_save_mainfile'):
         'Install Asset Bundle saves into an asset library; it writes Blender\'s path, never the '
         'document object (the backstop does not see it: a write, not a read)',
@@ -87,16 +92,18 @@ EXEC_SITES = {
         'after the close-file dialog of read_homefile\'s invoke, which routes before it on iOS',
     ('wm_files.cc', 'wm_recover_last_session_after_dialog_callback'):
         'after the close-file dialog of recover_last_session\'s invoke, which routes before it',
-    ('wm_files.cc', 'wm_block_autorun_warning_reload_with_scripts'):
-        'saves the preferences only; the reload is wm_test_autorun_revert_action_exec',
-    ('wm_files.cc', 'wm_block_autorun_warning_enable_scripts'):
-        'saves the preferences only',
+    # 5.3: the trust prompt's two buttons no longer save the preferences by exec, so they are not
+    # listed (ROUND7 U4d); the reload is wm_test_autorun_revert_action_exec, below.
     ('wm_files.cc', 'wm_test_autorun_revert_action_exec'):
         'the trust prompt\'s reload: goes through the document first on iOS (ROUND6 SAFE-3)',
     ('wm_files.cc', 'save_file_overwrite_confirm'):
         'the overwrite dialog\'s Save, reached from save_mainfile\'s invoke, which routes before it',
     ('wm_files.cc', 'wm_block_file_close_save'):
         'the close-file dialog\'s Save, reached from invokes that route before it on iOS',
+    ('wm_files.cc', 'wm_save_as_mainfile_exec'):
+        '5.3: the save-modified-images dialog\'s Save runs the same exec again with the same '
+        'properties, so it writes what its caller asked; on iOS the dialog is never shown for a '
+        'loaded document (ROUND7 U4d)',
     ('wm_operators.cc', 'doc_view_manual_ui_context_exec'):
         'opens the manual; no file is read or written',
     ('wm_apple_ios_document.cc', 'wm_document_operator'):
@@ -306,6 +313,29 @@ class DocumentIdentityTest(unittest.TestCase):
                                       "with what they do to the document")
         self.assertEqual(sorted(set(EXEC_SITES) - found), [], "Listed but no longer found")
 
+    def test_modified_images_never_asked_in_a_document(self):
+        # The exec call in wm_save_as_mainfile_exec (5.3) is safe because the question is never
+        # asked for a loaded document on iOS: its images are packed as the document writes.
+        files = self.sources[WM / 'intern/wm_files.cc']
+        ask = functions(files)['wm_show_save_modified_images_dialog']
+        ios = ask[ask.index(IOS_BRANCH):ask.index('#endif')]
+        self.assertRegex(ios, r'if \(WM_apple_ios_document_is_loaded\(\)\) \{[^}]*\}\s*return false;')
+
+    def test_projects_are_refused_in_a_document(self):
+        # 5.3's projects read the start-up file by exec (ROUND7 U4d): refused first in a document.
+        text = (ROOT / 'source/blender/editors/space_project/project_ops.cc').read_text(encoding='utf-8')
+        bodies = functions(text)
+        self.assertIn('WM_apple_ios_document_is_loaded()', bodies['project_refused_in_document'])
+        self.assertIn('BKE_report(op->reports', bodies['project_refused_in_document'])
+        for name in ('project_open_exec', 'project_open_invoke', 'project_close_exec', 'project_close_invoke'):
+            body = bodies[name]
+            self.assertTrue(body.lstrip().startswith(IOS_BRANCH) and
+                            'project_refused_in_document(op)' in body[:body.index('#endif')],
+                            "%s does not refuse first in a document window" % name)
+        menu = (ROOT / 'scripts/startup/bl_ui/space_topbar.py').read_text(encoding='utf-8')
+        item = menu.index('layout.menu("TOPBAR_MT_file_project"')
+        self.assertIn('if not _ipad_app():', menu[item - 300:item], "The iPad's File menu offers projects")
+
     def test_every_read_by_exec_is_known(self):
         files = self.sources[WM / 'intern/wm_files.cc']
         found = {name for name, body in functions(files).items() if 'wm_file_read_opwrap(' in body}
@@ -320,8 +350,12 @@ class DocumentIdentityTest(unittest.TestCase):
         self.assertIn('WM_apple_ios_document_reload_with_scripts(C)', body[:body.index('#endif')])
         doc = functions((WM / 'intern/wm_apple_ios_document.cc').read_text(encoding='utf-8'))
         reload = doc['WM_apple_ios_document_reload_with_scripts']
-        self.assertLess(reload.index('WM_autosave_write('), reload.index('wmDocumentCommand::Reload'),
+        self.assertLess(reload.index('wm_apple_ios_autosave_write('), reload.index('wmDocumentCommand::Reload'),
                         "The work since the save is dropped: the auto-save must be written first")
+        # ROUND7 U4d: when it could not be written, the reload does not happen (and Blender's own,
+        # which reads the file, is not reached either: handled).
+        failed = reload[reload.index('wm_apple_ios_autosave_write('):]
+        self.assertLess(failed.index('return true;'), failed.index('wmDocumentCommand::Reload'))
         self.assertIn('RNA_boolean_set(&props, "use_scripts", true);',
                       doc['WM_apple_ios_document_open'], "The reopen must run the scripts")
 

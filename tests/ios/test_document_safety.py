@@ -297,7 +297,9 @@ FILE_ITEMS = {
     'wm.revert_mainfile': 'routed: Blender\'s question, then the work set aside as Recovered Work',
     'wm.recover_last_session': 'absent on the iPad: quit.blend is never written there',
     'wm.recover_auto_save': 'routed: the documents\' Recovered Work list',
-    'wm.save_mainfile incremental': 'absent on the iPad: a document keeps no numbered copies',
+    'wm.save_mainfile incremental': 'absent on the iPad: a document keeps no numbered copies; its key '
+                                    'and operator search reach Save\'s invoke, which refuses it with '
+                                    'a notice',
 }
 
 
@@ -316,7 +318,15 @@ class RecoveryIsShownTest(unittest.TestCase):
         for match in re.finditer(r'operator\("(wm\.(?:recover_\w+|revert_mainfile|save_mainfile))"[^\n]*', self.menu):
             name = match.group(1)
             if name == 'wm.save_mainfile':
-                if 'incremental' not in match.group(0):
+                # The item's properties: on its line, or (5.3) set on the lines after it through the
+                # name it is kept in (`save_incremental.incremental = True`).
+                held = re.match(r'\s*(\w+) = \w+\.operator\(', self.menu[self.menu.rfind('\n', 0, match.start()):])
+                statement = match.group(0)
+                if held:
+                    rest = self.menu[match.end():]
+                    following = re.match(r'(?:\n[ \t]+%s\.[^\n]*)*' % held.group(1), rest).group(0)
+                    statement += following
+                if not re.search(r'\.incremental = True', statement):
                     continue
                 name += ' incremental'
             found.add(name)
@@ -330,11 +340,24 @@ class RecoveryIsShownTest(unittest.TestCase):
         self.assertIn('[document revertAsked]', launcher_commands)
         self.assertIn('[self presentRecoveredWork:presenter]', launcher_commands)
 
+    def test_save_incremental_is_refused_and_said(self):
+        # Absent from the menu, but 5.3 still has its key (Ctrl Alt S) and operator search: Save's
+        # invoke refuses it on iOS with a notice, before anything is written (ROUND7 U4d).
+        files = (WM / 'intern/wm_files.cc').read_text(encoding='utf-8')
+        invoke = body_of(files, 'static wmOperatorStatus wm_save_mainfile_invoke(')
+        ios = invoke[invoke.index('#if defined(WITH_APPLE_CROSSPLATFORM) && APPLE_TARGET_IOS'):]
+        refusal = ios.index('if (RNA_boolean_get(op->ptr, "incremental")) {')
+        self.assertIn('WM_native_ui_notice(', ios[refusal:ios.index('return OPERATOR_CANCELLED;', refusal)])
+        self.assertLess(refusal, ios.index('WM_apple_ios_document_command(C, wmDocumentCommand::Save'))
+        self.assertLess(refusal, invoke.index('wm_save_as_mainfile_exec(C, op)'))
+
     def test_revert_asks_and_keeps_the_work(self):
         asked = body_of(self.document, '- (void)revertAsked')
         self.assertIn('Any unsaved changes will be lost.', asked)
         aside = body_of(self.document, '- (void)openAsLastSaved:(const char *)why')
-        self.assertLess(aside.index('WM_apple_ios_document_set_aside('), aside.index('[self reopen:YES]'))
+        # The work is kept first, and the file is read again only once it is (ROUND7 U4d).
+        self.assertLess(aside.index('wm_apple_ios_document_set_aside_wait('), aside.index('[self reopen:YES]'))
+        self.assertRegex(aside, r'if \(kept\) \{\s*\[self reopen:YES\];')
         command = body_of(self.doc, 'bool WM_apple_ios_document_command(')
         self.assertNotIn('wm_apple_ios_autosave_remove', command, "Revert deletes the auto-save")
 
@@ -351,8 +374,36 @@ class RecoveryIsShownTest(unittest.TestCase):
         newer = body_of(self.doc, 'bool wm_apple_ios_autosave_newer(')
         self.assertIn('autosave_source_path(r_autosave)', newer)
         files = (WM / 'intern/wm_files.cc').read_text(encoding='utf-8')
-        write = body_of(files, 'void WM_autosave_write(wmWindowManager *wm, Main *bmain)')
-        self.assertIn('wm_apple_ios_autosave_written(', write)
+        # 5.3's form: it says whether it wrote, and the note is made only for what was written.
+        write = body_of(files, 'bool WM_autosave_write(wmWindowManager *wm, Main *bmain, ReportList *reports)')
+        self.assertRegex(write, r'if \(success\) \{\s*wm_apple_ios_autosave_written\(')
+
+    def test_a_failed_auto_save_is_said(self):
+        # ROUND7 U4d: since 5.3 WM_autosave_write says whether it wrote. Every iOS caller goes
+        # through the one helper that says a failure, and the ones that drop the work next
+        # (Revert, Open as Last Saved, Restore Version from Opening, the trust prompt's reload) do
+        # not go on when it failed.
+        helper = body_of(self.doc, 'bool wm_apple_ios_autosave_write(')
+        self.assertIn('WM_autosave_write(', helper)
+        self.assertIn('WM_native_ui_notice(RPT_ERROR', helper)
+        self.assertIn('WM_native_ui_session_log(', helper)
+        callers = []
+        for path in sorted(APPLE.glob('*.mm')) + sorted((WM / 'intern').glob('wm_apple_ios*.cc')):
+            text = path.read_text(encoding='utf-8')
+            for match in re.finditer(r'\bWM_autosave_write\(', text):
+                callers.append((path.name, enclosing(text, match.start())))
+        self.assertEqual(callers, [('wm_apple_ios_document.cc', 'wm_apple_ios_autosave_write')],
+                         "An iOS caller of WM_autosave_write that does not say a failure")
+        files = (WM / 'intern/wm_files.cc').read_text(encoding='utf-8')
+        timer = body_of(files, 'static bool wm_autosave_write_try(')
+        ios = timer[timer.index('#if defined(WITH_APPLE_CROSSPLATFORM) && APPLE_TARGET_IOS'):timer.index('#endif')]
+        self.assertIn('return wm_apple_ios_autosave_write(', ios, "The timer's failure is not said")
+        aside = body_of(self.doc, 'bool WM_apple_ios_document_set_aside(')
+        self.assertLess(aside.index('return false;'), aside.index('wm_apple_ios_autosave_set_aside('))
+        restore = body_of(self.launcher, '- (void)restoreOpeningVersion')
+        self.assertNotIn('GHOST_ios_engine_perform', restore)
+        self.assertLess(restore.index('if (!wm_apple_ios_document_set_aside_wait('),
+                        restore.index('coordinateWritingItemAtURL:'))
 
     def test_nothing_opens_in_place_inside_the_app(self):
         commands = body_of(self.launcher, '- (void)documentCommand:(blender::wmDocumentCommand)command')
