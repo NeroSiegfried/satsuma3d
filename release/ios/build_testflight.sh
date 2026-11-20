@@ -61,6 +61,11 @@ main() {
   PROFILE=
   BUILD_DIR="$workspace/build_ios_testflight"
   LIBDIR="$checkout/lib/ios_arm64"
+  # Where NumPy and OpenImageDenoise are built (steps 4 and 5): a root that is the same for anyone,
+  # never under a home folder. Cython keeps each module's source path in the module, for tracebacks,
+  # so a work folder in the build folder put the builder's home folder into the app (ROUND7 R7-19).
+  # The library set is built under the same root for the same reason (U2b, README).
+  WORK_ROOT=/Users/Shared/satsuma3d/testflight
   if [ -f "$settings" ]; then
     echo "Settings: $settings"
     set -a
@@ -93,7 +98,12 @@ main() {
   if [ "$BUILD_DIR" = "$workspace/build_ios_device" ]; then
     fail "BUILD_DIR is the development build; tester builds use their own (decision 37)"
   fi
-  mkdir -p "$logs"
+  case "$WORK_ROOT/" in
+    "$HOME"/*|"$(cd "$HOME" && pwd -P)"/*)
+      fail "WORK_ROOT $WORK_ROOT is under the home folder: what is built there keeps its path (ROUND7 R7-19)" ;;
+  esac
+  local work="$WORK_ROOT/$(basename "$BUILD_DIR")"
+  mkdir -p "$logs" "$work"
 
   # 0. The library set (ROUND7 U1 B1, L3; R7-10): the folder must be the set this source records
   # (`library_set.txt`), every library at the source's pin or kept with its reason. A set that is
@@ -187,13 +197,14 @@ main() {
   local replacements="$BUILD_DIR/numpy_replacements"
   local bundled_numpy="$LIBDIR/python/lib/python3.13/site-packages/numpy"
   if [ -d "$replacements" ] && "$python" -B "$release/check_numpy_replacements.py" \
-       "$bundled_numpy" "$replacements" > "$logs/numpy-check.log" 2>&1; then
+       "$bundled_numpy" "$replacements" > "$logs/numpy-check.log" 2>&1 \
+     && holds_no_home "$replacements" >> "$logs/numpy-check.log"; then
     echo "  reusing $replacements"
   else
     rm -rf "$replacements"
     # Against the iOS Python of the set this build links (LIBDIR), not the checkout's
     # `lib/ios_arm64`, which may be another set or empty (ROUND7 U3).
-    TARGET_PYTHON="$LIBDIR/python" "$release/build_numpy_ios.sh" "$BUILD_DIR/numpy" "$replacements" > "$logs/numpy.log" 2>&1 \
+    TARGET_PYTHON="$LIBDIR/python" "$release/build_numpy_ios.sh" "$work/numpy" "$replacements" > "$logs/numpy.log" 2>&1 \
       || fail_log numpy
     tail -1 "$logs/numpy.log"
   fi
@@ -203,11 +214,12 @@ main() {
   local denoiser="$BUILD_DIR/oidn_replacements"
   local bundled_oidn="$LIBDIR/openimagedenoise/lib"
   if [ -d "$denoiser" ] && (cd "$release" && "$python" -B check_oidn_replacements.py \
-       "$bundled_oidn" "$denoiser") > "$logs/oidn-check.log" 2>&1; then
+       "$bundled_oidn" "$denoiser") > "$logs/oidn-check.log" 2>&1 \
+     && holds_no_home "$denoiser" >> "$logs/oidn-check.log"; then
     echo "  reusing $denoiser"
   else
     rm -rf "$denoiser"
-    PREBUILT="$bundled_oidn" "$release/build_oidn_ios.sh" "$BUILD_DIR/oidn" "$denoiser" \
+    PREBUILT="$bundled_oidn" "$release/build_oidn_ios.sh" "$work/oidn" "$denoiser" \
       > "$logs/oidn.log" 2>&1 || fail_log oidn
     tail -1 "$logs/oidn.log"
   fi
@@ -373,6 +385,14 @@ PLIST
   echo "Archive: $archive"
   echo "Package: $(ls "$export_dir"/*.ipa)"
   echo "Nothing was uploaded. Validating and uploading are separate steps, on the owner's word."
+}
+
+# A folder of replacements an earlier run made is reused only when no file of it holds the home
+# folder (ROUND7 R7-19: those made before the work moved under WORK_ROOT do).
+holds_no_home() {
+  # `release` and `python` are main()'s.
+  (cd "$release" && "$python" -B -c 'import sys; from harvest_library_set import files_holding_home
+found = files_holding_home(sys.argv[1]); print(f"{len(found)} files hold the home folder: {found[:10]}" if found else "no file holds the home folder"); sys.exit(1 if found else 0)' "$1")
 }
 
 step() {
