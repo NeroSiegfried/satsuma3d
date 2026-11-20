@@ -1126,9 +1126,22 @@ void WM_native_ui_views_flush(bContext *C)
   flatbuffers::FlatBufferBuilder buffer;
   const auto now = std::chrono::steady_clock::now();
   std::vector<flatbuffers::Offset<protocol::Update>> updates;
+  /* While a job locks Blender's interface (a Dynamic Paint or point cache bake, a render with Lock
+   * Interface), Blender draws neither Properties nor the 3D View (`REGION_DRAW_LOCK_ALL`). A view
+   * built then would evaluate what the job is changing: the Properties view evaluated the
+   * depsgraph while a Dynamic Paint bake started from its button evaluated it too (ROUND7 UP-2b,
+   * as ipad/main's ROUND6 PANEL-7 found for a cloth bake). Built once the lock ends, but for the
+   * job's own views, as #command_locked lets their commands through. */
+  const wmWindowManager *wm = CTX_wm_manager(C);
+  const bool locked = wm && wm->runtime->is_interface_locked;
   for (const auto item : subscriptions().items()) {
     Subscription &subscription = item.value;
     if (!subscription.dirty && !subscription.reset) {
+      continue;
+    }
+    if (locked && !ELEM(subscription.type->name, "render", "jobs")) {
+      /* Later, still dirty. */
+      any_dirty = true;
       continue;
     }
     if (!subscription.reset && !subscription.urgent &&
