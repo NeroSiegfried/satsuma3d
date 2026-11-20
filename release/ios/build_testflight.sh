@@ -13,7 +13,9 @@
 #   3. stage      `cmake --install`: the complete app at <build-dir>/bin/Blender.app
 #   4. numpy      NumPy's modules rebuilt and relinked as dynamic libraries (`build_numpy_ios.sh`)
 #   5. oidn       OpenImageDenoise rebuilt to find its device module as a framework (`build_oidn_ios.sh`)
-#   6. prepare    every library a framework, without app extensions (`prepare_testflight.py`);
+#   6. prepare    every library a framework, without app extensions (`prepare_testflight.py`), which
+#                 refuses an app any file of which holds this Mac's home folder (ROUND7 R7-19; no
+#                 setting passes it);
 #                 every cipher listed and the encryption key written from the check and the owner's
 #                 recorded claim (`check_no_encryption_library.py`, ENCRYPTION_CLAIM)
 #   7. checks     identity, layout, privacy manifests, artwork (`test_testflight_packaging.py`)
