@@ -103,6 +103,25 @@
 
 namespace blender {
 
+/** Names the operator whose callback runs, for the iPad's veil while Blender is held up (ROUND6
+ * BUSY-2). Nothing without the native interface. */
+struct NativeBusyScope {
+#ifdef WITH_NATIVE_UI
+  explicit NativeBusyScope(const wmOperatorType *ot)
+  {
+    WM_native_ui_busy_push(CTX_IFACE_(ot->translation_context, ot->name));
+  }
+  ~NativeBusyScope()
+  {
+    WM_native_ui_busy_pop();
+  }
+#else
+  explicit NativeBusyScope(const wmOperatorType * /*ot*/) {}
+#endif
+  NativeBusyScope(const NativeBusyScope &) = delete;
+  NativeBusyScope &operator=(const NativeBusyScope &) = delete;
+};
+
 /**
  * When a gizmo is highlighted and uses click/drag events,
  * this prevents mouse button press events from being passed through to other key-maps
@@ -1170,10 +1189,56 @@ static intptr_t wm_operator_register_active_id(const wmWindowManager *wm)
   return -1;
 }
 
+/**
+ * What this build cannot do is not offered (ROUND6 FILES-6, decision R6-13): an operator whose
+ * backend is compiled out, or that the platform cannot carry out, fails its poll with the reason,
+ * so every button, menu item and search entry is greyed and says why, instead of asking for a
+ * file and then failing, or finishing having done nothing. One table, by build option and
+ * platform; `tests/ios/test_build_capabilities.py` fails on an operator whose `exec` reports
+ * "Compiled without" or returns without work in a build without its option, that is not here.
+ */
+static const char *wm_operator_unavailable(const wmOperatorType *ot)
+{
+  static const struct {
+    const char *idname;
+    const char *reason;
+  } unavailable[] = {
+#ifndef WITH_AUDASPACE
+      /* UNAVAILABLE WITH_AUDASPACE */
+      {"SOUND_OT_open", N_("This build has no sound")},
+      {"SOUND_OT_open_mono", N_("This build has no sound")},
+      {"SOUND_OT_mixdown", N_("This build has no sound")},
+      {"GRAPH_OT_sound_to_samples", N_("This build has no sound")},
+      {"SEQUENCER_OT_sound_strip_add", N_("This build has no sound")},
+      {"OBJECT_OT_speaker_add", N_("This build has no sound")},
+#endif
+#if defined(WITH_APPLE_CROSSPLATFORM) && APPLE_TARGET_IOS
+      /* UNAVAILABLE APPLE_TARGET_IOS: the system clipboard takes text here (GHOST_SystemIOS). */
+      {"IMAGE_OT_clipboard_copy", N_("Images cannot be copied to the clipboard on iPad")},
+      /* It prints to a console, which the iPad has not (ROUND6 FILES-9, G12). */
+      {"WM_OT_memory_statistics", N_("Not available on iPad: it writes to a console")},
+#endif
+      {nullptr, nullptr},
+  };
+  if (unavailable[0].idname == nullptr) {
+    return nullptr;
+  }
+  for (int i = 0; unavailable[i].idname; i++) {
+    if (STREQ(ot->idname, unavailable[i].idname)) {
+      return unavailable[i].reason;
+    }
+  }
+  return nullptr;
+}
+
 bool WM_operator_poll(bContext *C, wmOperatorType *ot)
 {
   PRF_scope_with_name("Operator Call (poll)", ProfileCategory::Default);
   PRF_scope_set_dynamic_name("Op: %s", ot->idname);
+  if (const char *reason = wm_operator_unavailable(ot)) {
+    CTX_wm_operator_poll_msg_set(C, TIP_(reason));
+    return false;
+  }
 
   for (wmOperatorTypeMacro &otmacro : ot->macro) {
     wmOperatorType *ot_macro = WM_operatortype_find(otmacro.idname, false);
@@ -1473,7 +1538,10 @@ static wmOperatorStatus wm_operator_exec(bContext *C,
       wm->op_undo_depth++;
     }
 
-    retval = op->type->exec(C, op);
+    {
+      const NativeBusyScope busy(op->type);
+      retval = op->type->exec(C, op);
+    }
     OPERATOR_RETVAL_CHECK(retval);
 
     if (op->type->flag & OPTYPE_UNDO && CTX_wm_manager(C) == wm) {
@@ -1516,6 +1584,7 @@ static wmOperatorStatus wm_operator_exec_notest(bContext *C, wmOperator *op)
     return retval;
   }
 
+  const NativeBusyScope busy(op->type);
   retval = op->type->exec(C, op);
   OPERATOR_RETVAL_CHECK(retval);
 
@@ -1786,7 +1855,10 @@ static wmOperatorStatus wm_operator_invoke(bContext *C,
         wm->op_undo_depth++;
       }
 
-      retval = op->type->invoke(C, op, &event_temp);
+      {
+        const NativeBusyScope busy(op->type);
+        retval = op->type->invoke(C, op, &event_temp);
+      }
       OPERATOR_RETVAL_CHECK(retval);
 
       if (op->type->flag & OPTYPE_UNDO && CTX_wm_manager(C) == wm) {
@@ -1798,7 +1870,10 @@ static wmOperatorStatus wm_operator_invoke(bContext *C,
         wm->op_undo_depth++;
       }
 
-      retval = op->type->exec(C, op);
+      {
+        const NativeBusyScope busy(op->type);
+        retval = op->type->exec(C, op);
+      }
       OPERATOR_RETVAL_CHECK(retval);
 
       if (op->type->flag & OPTYPE_UNDO && CTX_wm_manager(C) == wm) {
@@ -3028,7 +3103,10 @@ static eHandlerActionFlag wm_handler_operator_call_ex(bContext *C,
       }
 
       /* Warning, after this call all context data and 'event' may be freed. see check below. */
-      retval = ot->modal(C, op, event);
+      {
+        const NativeBusyScope busy(ot);
+        retval = ot->modal(C, op, event);
+      }
       OPERATOR_RETVAL_CHECK(retval);
 
       if (ot->flag & OPTYPE_UNDO && CTX_wm_manager(C) == wm) {
@@ -4978,6 +5056,33 @@ void wm_event_do_handlers(bContext *C)
 
       /* A key press that only matched items the native interface keeps from Blender, and that no
        * other key-map went on to handle: the interface does or says what it answers, once. */
+      /* Files dropped where no drop box took them: said by a native interface (ROUND6 FILES-8),
+       * where a drop that did nothing is otherwise silent. */
+      if (event->type == EVT_DROP && wm_action_not_handled(action) &&
+          event->custom == EVT_DATA_DRAGDROP && event->customdata)
+      {
+        const wmNativeInterface *native = WM_native_interface();
+        if (native && native->drop_unhandled) {
+          const ListBaseT<wmDrag> *drags = static_cast<const ListBaseT<wmDrag> *>(
+              event->customdata);
+          int count = 0;
+          std::string first;
+          for (const wmDrag &drag : *drags) {
+            if (drag.type == WM_DRAG_PATH) {
+              const wmDragPath *path_data = static_cast<const wmDragPath *>(drag.poin);
+              for (const std::string &path : path_data->paths) {
+                if (first.empty()) {
+                  first = BLI_path_basename(path.c_str());
+                }
+                count++;
+              }
+            }
+          }
+          if (count > 0) {
+            native->drop_unhandled(C, first.c_str(), count);
+          }
+        }
+      }
       if (wm_native_skipped_kmi != nullptr) {
         const wmKeyMapItem *skipped = wm_native_skipped_kmi;
         wm_native_skipped_kmi = nullptr;

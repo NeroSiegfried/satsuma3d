@@ -523,7 +523,7 @@ class VIEW3D_PT_native_brush_settings(bpy.types.Panel):
         region = context.region
         if region is None or region.type != 'WINDOW' or context.mode == 'SCULPT':
             return False
-        settings = UnifiedPaintPanel.paint_settings(context)
+        settings = UnifiedPaintPanel.paint_settings_from_active_tool(context)
         return settings is not None and settings.brush is not None
 
     def draw(self, context):
@@ -531,7 +531,7 @@ class VIEW3D_PT_native_brush_settings(bpy.types.Panel):
 
         layout = self.layout
         mode = context.mode
-        settings = UnifiedPaintPanel.paint_settings(context)
+        settings = UnifiedPaintPanel.paint_settings_from_active_tool(context)
         brush = settings.brush
         draw_type = brush.gpencil_brush_type if mode == 'PAINT_GREASE_PENCIL' else None
 

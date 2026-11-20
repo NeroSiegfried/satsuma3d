@@ -729,6 +729,8 @@ LOG_KINDS = {
     'launch': "each launch with the app's version, this iPad's model and the memory available",
     'session': 'whether the last session ended cleanly',
     'exit': 'why iOS ended the app when it reports it',
+    'render': 'whether a render could go on in the background and why it paused',
+    'memory': 'the memory limits set at launch and what was freed when memory ran low',
 }
 writers = ''.join(path.read_text(encoding='utf-8', errors='replace')
                   for path in (SWIFT.parents[3]).rglob('*') if path.suffix in ('.cc', '.mm', '.swift'))
@@ -1255,6 +1257,7 @@ check(len(button_types) > 40 and all('case ButtonType::%s:\n      return "%s";' 
       "R7 A1: every ButtonType has its name for scripts, in a closed list")
 check(not re.search(r'@[A-Z_]+\+[A-Z_]+#-?\d', snapshots_text) and 'is a number; name it' in snapshots_text and
       not re.search(r'BUTTON_\w+(, \w+)* = -?\d', harness_text) and 'kind == -2' not in harness_text and
+      'int(kind)' not in harness_text and
       'std::to_string(int(button.type))' not in bridge_text,
       "R7 A1: check scripts and the harness name button types; a number is refused")
 
@@ -1431,8 +1434,10 @@ modifier_button = rails_r6[rails_r6.index('private func modifierButton(_ key: St
 modifier_button = modifier_button[:modifier_button.index('\n  }\n')]
 check('.onDisappear' in sticky and 'wm_apple_ios_window_sticky_modifier(model.window, Int32(index), 3)' in sticky and
       '.onDisappear' in modifier_button and
-      'StickyModifierKeys(model: model)' in window_t8 and 'model.desktop || controlsShown' in window_t8,
-      "R6 TOUCH-8: the keys are drawn in both interfaces and let go when their buttons go")
+      'StickyModifierKeys(model: model)' in window_t8 and 'model.viewportReady && controlsShown' in window_t8 and
+      'StickyModifierKeys(model: model, embedded: true)' in (SWIFT / 'DesktopCluster.swift').read_text(encoding='utf-8'),
+      "R6 TOUCH-8: the keys are drawn in both interfaces (the Desktop Interface's in its cluster, DESK-1) and "
+      "let go when their buttons go")
 
 # ROUND6 TOUCH-9 (A8, E14): what a brush will touch is drawn without hover. Every gate on hover for
 # what Blender draws at the pointer goes through one rule, which also shows it while a button is
@@ -1480,5 +1485,169 @@ check(edges and edges <= mode_strings and 'setNeedsUpdateOfScreenEdgesDeferringS
       'if !controlsShown && model.viewportReady {\n          TextObjectKeyboard(model: model)' in window_t8,
       "R6 TOUCH-11: the bottom edge defers while a mode strokes (%s); the text keyboard shows with controls hidden"
       % sorted(edges - mode_strings))
+
+# ROUND6 BUSY-1 (G6, G13, B1, D12): one view of running work. Every job the status bar would show is
+# in the `jobs` view, whose Stop is live (it reaches work whose operator holds a modal handler); the
+# pill shows it in both interfaces (beside the shader compilation's, not behind the iPad controls'
+# gate); a render's progress comes from its job, not from `render_stats` handlers. The harness
+# scenario `jobs` walks `eWM_JobType` and stops each job it can start.
+jobs_view = bridge_text[bridge_text.index('ViewType jobs;'):]
+jobs_view = jobs_view[:jobs_view.index('view_type_add(std::move(jobs));')]
+pills = (SWIFT / 'CompileIndicator.swift').read_text(encoding='utf-8')
+layers_b1 = window_t8[window_t8.index('private func layers(bottom: Bool'):]
+layers_b1 = layers_b1[:layers_b1.index('\n  }\n')]
+render_py = (ROOT / 'scripts/startup/bl_ui/native_render.py').read_text(encoding='utf-8')
+check('jobs.live = [](const protocol::Command & /*command*/) { return true; };' in jobs_view and
+      'WM_jobs_list(' in bridge_text and 'G.is_break = true;' in bridge_text and
+      'BlenderJobs.stop(job)' in pills and 'subscribe("jobs")' in pills and
+      'CompileIndicator(progress: shell.compile)' in layers_b1 and 'controlsShown' not in layers_b1 and
+      'CompileIndicator(progress: compile, inCluster: true)' in (SWIFT / 'DesktopCluster.swift').read_text(encoding='utf-8') and
+      'handlers.render_stats' not in render_py and '"state:samples"' in bridge_text,
+      "R6 BUSY-1: running work is listed with a live Stop in both interfaces; render progress from the job")
+
+# ROUND6 BUSY-2 (G6, C1, R6-12): taps are refused, not replayed. A veil over the window after half a
+# second of a blocked pass, naming the operator (pushed around every operator callback); every command
+# carries the view version it was tapped on and the bridge refuses one whose node went or changed
+# after work ran; a job's modal operator refuses commands, naming the job; live commands honour the
+# interface lock; a held document request says so. The harness scenario `busy` runs each.
+views_b2 = (SWIFT.parents[1] / 'intern/wm_native_ui_views.cc').read_text(encoding='utf-8')
+events_b2 = (SWIFT.parents[1] / 'intern/wm_event_system.cc').read_text(encoding='utf-8')
+ghost_b2 = (ROOT / 'intern/ghost/intern/GHOST_SystemIOS.mm').read_text(encoding='utf-8')
+native_views_b2 = (SWIFT / 'NativeViews.swift').read_text(encoding='utf-8')
+check('.overlay { BusyVeil(state: shell.busy) }' in window_t8 and 'shell.busy.refresh()' in window_t8 and
+      'WM_native_ui_busy_label(' in pills and events_b2.count('const NativeBusyScope busy(') == 5 and
+      'version: view.version)' in native_views_b2 and 'version: uint;' in
+      (SWIFT.parents[1] / 'native_ui/protocol.fbs').read_text(encoding='utf-8') and
+      'command_stale(' in views_b2 and 'command_job_refusal(C)' in views_b2 and
+      'command_locked(C, subscription, command)' in views_b2 and
+      'native_interface->engine_document_held(C)' in ghost_b2,
+      "R6 BUSY-2: a veil names the work, stale and job-blocked commands are refused, the lock is honoured")
+
+# ROUND6 BUSY-3 (G5, F10, D3, D22, R6-11): an animation render keeps what it made and honours the
+# scene's Output. Frames go into a folder of the document's render library, listed from the start
+# and counted again from Blender's manifest at launch; Stop asks first past a minute and waits for
+# Blender's answer; Continue, Make Video and Save Frames act on kept frames; the video is written by
+# Blender's FFmpeg (the shell encodes nothing itself). `script_native_render` sweeps every format
+# and container; the harness scenario `renderkeep` stops, continues and makes the videos.
+render_swift = (SWIFT / 'RenderSheet.swift').read_text(encoding='utf-8')
+check('AVAssetWriter' not in render_swift and 'BlenderRender.start(' in render_swift and
+      'addFrames(id: id, folder: folder)' in render_swift and '"Render.json"' in render_swift and
+      'Continue from Frame' in render_swift and 'Make Video of' in render_swift and
+      'Save Frames to Files…' in render_swift and '"Stop Rendering?"' in render_swift and
+      'NativeViews.shared.outcome(of: sent)' in render_swift and
+      'ELEM(verb, "image", "animation", "continue", "video")' in bridge_text and
+      'WM_jobs_has_running(wm, nullptr, WM_JOB_TYPE_ANY)' in bridge_text and
+      'def make_video(' in render_py and 'MANIFEST = "Render.json"' in render_py,
+      "R6 BUSY-3: renders keep their frames, continue, make videos with FFmpeg, and ask before losing work")
+
+# ROUND6 BUSY-4 (G8): background work asks before it assumes. Blender's loop is kept running in the
+# background only by `BackgroundWork.decide` (task started; the GPU granted for work on the GPU, as
+# Blender's `needs_gpu` says); otherwise the render pauses as the app leaves, holding the loop until
+# the stop has reached Blender, and goes on when the app is back; heat pauses it between frames; the
+# screen stays on while a job runs. `tests/ios/test_background_work.py` checks the table.
+background_b4 = render_swift[render_swift.index('final class BackgroundRender {', render_swift.index('#else\n')):]
+background_b4 = background_b4[:background_b4.index('#endif')]
+check('GHOST_ios_engine_continue_work(continues || holding)' in background_b4 and
+      background_b4.count('GHOST_ios_engine_continue_work(') == 1 and
+      'BackgroundWork.decide(taskStarted: task != nil, gpuGranted: gpuGranted, needsGPU: needsGPU)' in background_b4 and
+      'func appLeft()' in render_swift and 'BackgroundWork.tooWarm(ProcessInfo.processInfo.thermalState)' in render_swift and
+      'BackgroundRender.shared.needsGPU = status.bool("gpu")' in render_swift and
+      'UIApplication.shared.isIdleTimerDisabled = !idle' in pills and 'gpu=needs_gpu(scene)' in render_py,
+      "R6 BUSY-4: the background is used only when granted, else the render pauses and goes on; heat pauses it")
+
+# ROUND6 BUSY-5 (G10): until the governor (PLAN M5) exists, the iPad's start-up preferences are an
+# iPad's: undo memory, the cache and the texture size capped from what iOS lets the app use, applied
+# as the preferences load and before the caches take their limits (`tests/ios/test_memory_caps.py`
+# checks the values for each tier). A memory warning or the pressure source writes the auto-save,
+# frees caches and the older undo steps, and says once "Memory is low. Save your work."
+files_b5 = (SWIFT.parents[1] / 'intern/wm_files.cc').read_text(encoding='utf-8')
+userdef_b5 = files_b5[files_b5.index('static void wm_init_userdef(Main *bmain)'):]
+userdef_b5 = userdef_b5[:userdef_b5.index('\n}\n')]
+document_b5 = (SWIFT.parents[1] / 'intern/wm_apple_ios_document.cc').read_text(encoding='utf-8')
+low_b5 = document_b5[document_b5.index('void WM_apple_ios_memory_low(bContext *C)'):]
+low_b5 = low_b5[:low_b5.index('\n}\n')]
+ghost_b5 = (ROOT / 'intern/ghost/intern/GHOST_SystemIOS.mm').read_text(encoding='utf-8')
+check(0 <= userdef_b5.find('WM_apple_ios_memory_defaults();') < userdef_b5.find('MEM_CacheLimiter_set_maximum(') and
+      'memory_caps_apply(caps, U.undomemory, U.memcachelimit, texture_limit);' in document_b5 and
+      'U.glreslimit = short(texture_limit);' in document_b5 and
+      'os_proc_available_memory()' in document_b5 and
+      'WM_apple_ios_autosave_now(C);' in low_b5 and 'BKE_image_free_buffers(' in low_b5 and
+      'BKE_undosys_stack_limit_steps_and_memory(' in low_b5 and '"Memory is low. Save your work."' in low_b5 and
+      'UIApplicationDidReceiveMemoryWarningNotification' in ghost_b5 and 'DISPATCH_SOURCE_TYPE_MEMORYPRESSURE' in ghost_b5 and
+      'native.memory_low = WM_apple_ios_memory_low;' in
+      (SWIFT.parents[1] / 'intern/wm_apple_ios_native.cc').read_text(encoding='utf-8'),
+      "R6 BUSY-5: the iPad's memory limits at start-up; low memory keeps the work and frees what it can")
+
+# ROUND6 DESK-1 (H1, H3, H12, C1, C10; decision R6-6): over Blender's own interface the app draws one
+# small cluster, in every screen state, Focus Mode included: it is shown on `model.desktop` alone,
+# never gated by what Blender's screen shows. It holds the way back, Undo and Redo through the shell's
+# one gate, Escape, Tab and Return, Shift, Ctrl and Alt, what one finger does, the jobs, the app's
+# messages, and, folded or not, the waiting operation's ends. Blender builds that operation's bar in
+# any editor, a 3D View current or not. The harness scenario `desk` starts the H1 operations from
+# their menus in Focus Mode and ends each the way the cluster does.
+cluster_d1 = (SWIFT / 'DesktopCluster.swift').read_text(encoding='utf-8')
+cluster_body_d1 = cluster_d1[cluster_d1.index('struct DesktopCluster: View {'):]
+cluster_body_d1 = cluster_body_d1[cluster_body_d1.index('  var body: some View {'):]
+cluster_body_d1 = cluster_body_d1[:cluster_body_d1.index('\n  }\n')]
+window_d1 = window_t8[window_t8.rindex('.overlay {', 0, window_t8.index('DesktopClusterLayer(model: model')):]
+window_d1 = window_d1[:window_d1.index('\n      }\n')]
+panel_d1 = cluster_d1[cluster_d1.index('  private var panel: some View {'):]
+panel_d1 = panel_d1[:panel_d1.index('\n  }\n')]
+toolbar_d1 = bridge_text[bridge_text.index('void bridge_toolbar_view_build('):]
+toolbar_d1 = toolbar_d1[:toolbar_d1.index('\n}\n')]
+window_mm_d1 = (SWIFT.parent / 'wm_apple_ios_window.mm').read_text(encoding='utf-8')
+check('if model.viewportReady && model.desktop {' in window_d1 and 'controlsShown' not in window_d1 and
+      'interfaceHidden' not in window_d1 and
+      all(part in panel_d1 for part in ('BlenderSettings.set("desktop", .bool(false))', 'Operators.run("ED_OT_undo")',
+                                        'Operators.run("ED_OT_redo")', '"ESC")', '"TAB")', '"RET")',
+                                        'StickyModifierKeys(model: model, embedded: true)', 'fingerMenu', 'moreMenu')) and
+      'commands.chooseFingerUsesTool(true)' in cluster_d1 and 'commands.chooseFingerUsesTool(false)' in cluster_d1 and
+      all(part in cluster_body_d1 for part in ('waiting', 'jobs', 'messages')) and 'if folded' not in cluster_body_d1 and
+      'model.messages.take(notices)' in cluster_d1 and 'model.dragHint' in cluster_d1 and '$0.modalKey' in cluster_d1 and
+      'STREQ(key, "TAB") ? GHOST_kKeyTab' in window_mm_d1 and
+      'bridge_actions_build(C, active_tool_id, builder, top, has_view3d);' in toolbar_d1 and
+      toolbar_d1.index('bridge_actions_build(C, active_tool_id') < toolbar_d1.index('if (has_view3d) {\n    bridge_text_object_build'),
+      "R6 DESK-1: the Desktop Interface's cluster is always drawn there, with the way back, keys, Undo, the "
+      "touch setting, jobs, messages, and the waiting operation's ends folded or not")
+
+# ROUND6 DESK-2 (H4, A5; decision R6-7): in Blender's own interface a hold that ends without moving
+# is a right-click there; a hold that moves is the control's drag. The hold presses nothing; the lift
+# sends the right button at where the finger began; a finger's button released there ends a latched
+# Shift, Ctrl or Alt, as on the tool. The harness scenario `hold` places every right-button item and
+# opens a menu at each kind of interface place.
+hold_d2 = objc_method(ghost_r6, '- (void)interfaceHoldPress')
+ended_d2 = objc_method(ghost_r6, '- (void)interfaceTouchEnded:(CGPoint)point time:(CFTimeInterval)time')
+moved_d2 = objc_method(ghost_r6, '- (void)interfaceTouchMoved:(NSArray<NSValue *> *)samples time:(CFTimeInterval)time')
+right_d2 = objc_method(ghost_r6, '- (void)rightClickInterface')
+buttons_d2 = objc_method(ghost_r6, '- (void)sendPointerButtons:(UIEventButtonMask)buttons')
+check('pressInterface' not in hold_d2 and 'interface_state = IOS_INTERFACE_HELD;' in hold_d2 and
+      'state == IOS_INTERFACE_HELD' in ended_d2 and '[self rightClickInterface];' in ended_d2 and
+      'UIEventButtonMaskSecondary' in right_d2 and 'interface_start' in right_d2 and
+      moved_d2.index('IOS_INTERFACE_HELD') < moved_d2.index('[self pressInterface];') and
+      'GHOST_ios_sticky_action_ended(window);' in buttons_d2,
+      "R6 DESK-2: a hold on Blender's interface is a right-click if it lifts there, the control's drag if it moves")
+
+# ROUND7 UF-1: leaving full screen frees an area that the 3D View's region still names in its
+# message-bus subscriptions until it draws again (Blender 5.3.0's own, 5.1.2's too); a mode change
+# in the same pass then read and wrote the freed area. Every full-screen toggle of the iPad's own
+# code (every file it added) drops the screen's subscriptions right after, and the harness checks
+# after every pass of commands that no subscription names a freed area.
+REPO_UF1 = Path(__file__).resolve().parents[2]
+toggles_uf1 = []
+for path in sorted(REPO_UF1.glob('source/blender/**/*')):
+    if path.suffix not in ('.cc', '.mm') or not re.search(
+            r'(native|apple_ios|_ios\b|touch|pencil_hover)', path.name + str(path.parent)):
+        continue
+    code = c_code_only(path.read_text(encoding='utf-8'))
+    for match in re.finditer(r'\bED_screen_(state_toggle|full_restore|full_prevspace|full_newspace)\(', code):
+        end = code.find(';', match.end())
+        if 'bridge_screen_subscriptions_reset(' not in code[end:end + 160]:
+            toggles_uf1.append('%s:%d' % (path.name, code.count('\n', 0, match.start()) + 1))
+bridge_uf1 = c_code_only(bridge_text)
+check(not toggles_uf1 and bridge_uf1.count('bridge_screen_subscriptions_reset(C, win);') >= 3 and
+      'WM_msgbus_clear_by_owner(wm->runtime->message_bus, &region);' in bridge_uf1 and
+      'WM_native_ui_test_stale_area_subscriptions' in bridge_uf1,
+      "R7 UF-1: the shell's full-screen toggles leave no subscription naming a freed area (%s)" %
+      ', '.join(toggles_uf1))
 
 print('PASS: native shell sources ' + json.dumps(checks))

@@ -37,9 +37,11 @@ set(SRC
   intern/wm_keymap_utils.cc
   intern/wm_apple_ios_file.cc
   intern/wm_apple_ios_file.hh
+  intern/wm_apple_ios_file_mode.hh
   intern/wm_apple_ios_dialog.cc
   intern/wm_apple_ios_document.cc
   intern/wm_apple_ios_document.hh
+  intern/wm_apple_ios_memory.hh
   intern/wm_apple_ios_finger_tweak.cc
   intern/wm_apple_ios_native.cc
   intern/wm_menu_type.cc
