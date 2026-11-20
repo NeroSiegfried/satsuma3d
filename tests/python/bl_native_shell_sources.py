@@ -1671,4 +1671,119 @@ check(handle_at_uf2 >= 0 and guard_at_uf2 >= 0 and
       "(other handlers %s, resets beside it %s, area notifies it does not know %s)" %
       (handlers_uf2, resets_uf2, unknown_uf2))
 
+# ROUND6 DESK-3 (A6, A7, H6, H7, D6): typing reaches everything Blender draws. A field's text reaches
+# Blender on every change (null-safe, the cursor at its end, live updates only where the button asks);
+# the field lies above the keyboard when the keyboard would cover it; a hardware keyboard types into
+# the field too (input methods), Escape cancelling and Tab going on. Where what was pressed takes text
+# from keys (the key maps' TEXTINPUT items, or a key capture waiting), a keyboard that sends key events
+# is raised; the cluster's button raises it for anything else. The harness scenario `typing` checks
+# the presses and runs a line in the Python Console.
+change_d3 = objc_method(ghost_r6, '- (void)handleKeyboardEditChange:(UITextField *)text_field')
+popup_d3 = objc_method(ghost_r6, '- (GHOST_TSuccess)popupOnscreenKeyboard:(const GHOST_KeyboardProperties &)keyboard_properties')
+type_d3 = objc_method(ghost_r6, '- (void)typeText:(NSString *)text\n{')
+handlers_d3 = (ROOT / 'source/blender/editors/interface/interface_handlers.cc').read_text(encoding='utf-8')
+textedit_d3 = handlers_d3[handlers_d3.index('      case EVT_TEXTEDIT: {'):]
+textedit_d3 = textedit_d3[:textedit_d3.index('      default: {')]
+events_d3 = (SWIFT.parents[1] / 'intern/wm_event_system.cc').read_text(encoding='utf-8')
+native_d3 = (SWIFT.parents[1] / 'intern/wm_apple_ios_native.cc').read_text(encoding='utf-8')
+check('GHOST_kKeyTextEdit' in change_d3 and 'onscreen_keyboard_active' in change_d3 and
+      'push_edits_back_to_blender' not in ghost_r6 and 'hardware_text_edit' not in ghost_r6 and
+      'return has_text ? keyboard_string_.c_str() : nullptr;' in ghost_r6 and
+      '[self liftTextField];' in popup_d3 and 'keyboard_frame = ' in ghost_r6 and
+      'keyboard_string && text_edit.edit_string' in textedit_d3 and 'BUT_TEXTEDIT_UPDATE' in textedit_d3 and
+      'but->pos = ' in textedit_d3 and
+      '@interface GHOSTKeyInputView : UIView <UIKeyInput>' in ghost_r6 and 'GHOST_kKeyEnter' in type_d3 and
+      'GHOST_kKeyTab' in type_d3 and 'responder == key_input_view ||' in ghost_r6 and
+      '(key == GHOST_kKeyEsc || key == GHOST_kKeyTab)' in ghost_r6 and
+      'wm_event_text_input_focus_note(C, wm, &win, event);' in events_d3 and
+      'KM_TEXTINPUT' in events_d3[events_d3.index('static bool wm_region_takes_text('):] and
+      'native.text_input_focus = text_input_focus;' in native_d3 and
+      'state == BUTTON_STATE_WAIT_KEY_EVENT || data->state == BUTTON_STATE_WAIT_KEY_EVENT' in handlers_d3 and
+      'wm_apple_ios_window_key_input(model.window, 2)' in cluster_d1 + (SWIFT / 'DesktopCluster.swift').read_text(encoding='utf-8'),
+      "R6 DESK-3: fields send text as it changes and clear the keyboard; key-taking editors get a keyboard of keys")
+
+# ROUND6 DESK-4 (H8, H9, H11, H15, C12): Stage 13's contract amended. A tap in any canvas presses,
+# whatever the touch setting (Pencil Only's tap is a click wherever it lands, TOUCH-1); lists of rows
+# are interface. The map asks Blender's own order: action zones (every type of `ED_screen_types.hh`
+# placed), the edges between areas, a region's scroll-bars and time scrub, then the region; each of
+# those the control's both ways. What Blender drags away (rows, previews, swatches) takes no drag:
+# the drag begins after a hold. A finger's pinch over interface zooms nothing. A finger on interface
+# is a finger's (TOUCH-4's distances). The harness scenario `touch` checks each place and editor.
+screen_types_d4 = (ROOT / 'source/blender/editors/include/ED_screen_types.hh').read_text(encoding='utf-8')
+azones_d4 = screen_types_d4[screen_types_d4.index('/** Action-Zone Type: #AZone.type */'):]
+azones_d4 = re.findall(r'\n  (AZONE_\w+)', azones_d4[:azones_d4.index('};')])
+names_d4 = bridge_text[bridge_text.index('static const char *bridge_touch_action_zone_name('):]
+names_d4 = names_d4[:names_d4.index('\n}\n')]
+update_d4 = bridge_text[bridge_text.index('static void bridge_touch_zones_update(wmWindowManager *wm)\n{'):]
+update_d4 = update_d4[:update_d4.index('\n}\n')]
+tap_d4 = objc_method(ghost_r6, '- (void)handleTap:(GHOSTUITapGestureRecognizer *)sender\n{')
+zoom_d4 = objc_method(ghost_r6, '- (void)handleZoom:(GHOSTUIPinchGestureRecognizer *)sender')
+takes_d4 = touch_source[touch_source.index('TouchTakes button_type_touch_takes('):]
+takes_d4 = takes_d4[:takes_d4.index('\n}\n')]
+rows_d4 = takes_d4[takes_d4.index('case ButtonType::ListRow:'):]
+check(len(azones_d4) >= 5 and all('case %s:' % name in names_d4 for name in azones_d4) and
+      'default:' not in names_d4 and
+      0 < update_d4.index('area->actionzones') < update_d4.index('ED_screen_edges_touch_rects(') <
+      update_d4.index('bridge_touch_region_places_add(') < update_d4.index('bridge_touch_zone_add(zones, win, area, region)') and
+      'view2d_scroller_window_rects(' in bridge_text and 'ED_time_scrub_event_in_region_poll' in bridge_text and
+      'draggable' not in takes_d4 and rows_d4[rows_d4.index('return'):].startswith('return TouchTakes::None;'),
+      "R6 DESK-4: the map asks Blender's order, every action zone placed (%s); rows drag after a hold" % azones_d4)
+check('touchAnswerAt' not in tap_d4 and 'place' not in tap_d4 and
+      'zoom_place == GHOST_kIOSPlaceInterface' in zoom_d4 and
+      'static constexpr CGFloat ios_interface_slop = 10.0;' in ghost_r6 and
+      '[self fingerTabletData]' in objc_method(ghost_r6, '- (void)sendPointerButtons:(UIEventButtonMask)buttons'),
+      "R6 DESK-4: a tap presses in every canvas, a pinch over interface zooms nothing, a finger's distances")
+
+# ROUND6 DESK-5 (H2): one window means one window. `WM_window_open_temp` itself opens the editor full
+# screen with Back to Previous where the platform shows one window, for every caller; the callers of
+# `WM_window_open` are each kept from a second window where they are. A caller not in this list fails
+# here; the harness scenario `windows` runs each `WM_window_open_temp` command and counts windows.
+WINDOW_OPENERS = {
+    'render_view.cc': 'WM_window_open: the render shows full screen on the iPad (USER_RENDER_DISPLAY_SCREEN)',
+    'screen_ops.cc': 'WM_window_open: area_dupli_poll refuses on the iPad; the Drivers Editor and Info Log go '
+                     'through WM_window_open_temp',
+    'screen_edit.cc': 'WM_window_open_temp: ED_screen_temp_space_open (Preferences, File Browser, image)',
+    'outliner_edit.cc': 'WM_window_open_temp: Manage Unused Data',
+    'wm_operators.cc': 'WM_window_open: wm.window_new and window_new_main refuse on the iPad (their polls)',
+}
+openers_d5 = set()
+for path in (ROOT / 'source/blender').rglob('*.cc'):
+    if path.name == 'wm_window.cc':
+        continue
+    text_d5 = path.read_text(encoding='utf-8', errors='replace')
+    if re.search(r'\bWM_window_open(_temp)?\(', text_d5):
+        openers_d5.add(path.name)
+window_cc_d5 = (SWIFT.parents[1] / 'intern/wm_window.cc').read_text(encoding='utf-8')
+temp_d5 = window_cc_d5[window_cc_d5.index('wmWindow *WM_window_open_temp(bContext *C'):]
+temp_d5 = temp_d5[:temp_d5.index('\n}\n')]
+check(openers_d5 <= set(WINDOW_OPENERS) and
+      temp_d5.index('native->single_window') < temp_d5.index('USER_TEMP_SPACE_DISPLAY_FULLSCREEN') <
+      temp_d5.index('WM_window_dpi_set_userdef') and
+      'native.single_window = true;' in (SWIFT.parents[1] / 'intern/wm_apple_ios_native.cc').read_text(encoding='utf-8'),
+      "R6 DESK-5: every caller that opens a window is placed (%s); WM_window_open_temp keeps one window"
+      % sorted(openers_d5 - set(WINDOW_OPENERS)))
+
+# ROUND6 DESK-6 (H14): layout by finger. One margin in points, a finger's, independent of the
+# interface size, in each hit test that takes a tolerance: the edges between areas, the action zones
+# (corners, region edges), the scroll-bars; and the finger's map draws the same places with it. The
+# harness scenario `margins` measures every kind at each offered size and splits an area from inside
+# the margin.
+geometry_d6 = (ROOT / 'source/blender/editors/screen/screen_geometry.cc').read_text(encoding='utf-8')
+ops_d6 = (ROOT / 'source/blender/editors/screen/screen_ops.cc').read_text(encoding='utf-8')
+view2d_d6 = (ROOT / 'source/blender/editors/interface/view2d/view2d.cc').read_text(encoding='utf-8')
+query_d6 = (SWIFT.parents[1] / 'intern/wm_event_query.cc').read_text(encoding='utf-8')
+finder_d6 = geometry_d6[geometry_d6.index('ScrEdge *screen_geom_find_active_scredge('):]
+finder_d6 = finder_d6[:finder_d6.index('\n}\n')]
+refresh_d6 = ops_d6[ops_d6.index('static AZone *area_actionzone_refresh_xy('):]
+refresh_d6 = refresh_d6[:refresh_d6.index('if (BLI_rcti_isect_pt_v(&az_rect, xy))')]
+scrollers_d6 = view2d_d6[view2d_d6.index('char view2d_mouse_in_scrollers_ex('):]
+scrollers_d6 = scrollers_d6[:scrollers_d6.index('\n}\n')]
+check('wm_finger_point_pixels' in query_d6[query_d6.index('int WM_event_finger_margin()'):][:200] and
+      'UI_SCALE_FAC' not in query_d6[query_d6.index('int WM_event_finger_margin()'):][:200] and
+      finder_d6.count('margin') >= 3 and 'WM_event_finger_pick_margin()' in refresh_d6 and
+      'WM_event_finger_pick_margin()' in scrollers_d6 and
+      geometry_d6.count('WM_event_finger_margin()') == 1 and view2d_d6.count('WM_event_finger_margin()') == 1 and
+      'WM_event_finger_margin()' in update_d4,
+      "R6 DESK-6: a finger's margin in points in every hit test with a tolerance, and in its map")
+
 print('PASS: native shell sources ' + json.dumps(checks))

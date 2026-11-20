@@ -89,7 +89,7 @@ def sample_main_thread(pid):
 SCENARIOS = ("actions", "tabs", "menus", "mirror", "reveal", "knife", "precision", "material",
              "extensions", "keys", "insets", "touch", "numinput", "render", "fingers", "undo",
              "tolerance", "waiting", "touchstart", "jobs", "renderprogress", "busy", "renderkeep",
-             "desk", "hold", "stale", "imagecolour")
+             "desk", "hold", "stale", "imagecolour", "typing", "windows", "margins")
 
 
 def last_report(text):
@@ -172,7 +172,7 @@ def main():
             env["BLENDER_SYSTEM_EXTENSIONS"] = root
             env["BLENDER_USER_RESOURCES"] = os.path.join(directory, "user")
             extra = ["--offline-mode"]
-        if args.scenario in ("fingers", "undo", "tolerance", "waiting", "touchstart", "desk", "hold"):
+        if args.scenario in ("fingers", "undo", "tolerance", "waiting", "touchstart", "desk", "hold", "typing", "margins"):
             # Events made by the scenario, as a finger's would arrive (ROUND6 TOUCH).
             extra = ["--enable-event-simulate"]
         started = time.monotonic()
