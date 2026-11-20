@@ -3619,15 +3619,6 @@ def _jobs_start_ocean(directory):
         return bpy.ops.object.ocean_bake('INVOKE_DEFAULT', modifier="Ocean")
 
 
-# `WM_operator_name_call`, as a button calls an operator: no depsgraph evaluation after it.
-_OP_NAME_CALL = getattr(lib, "_ZN7blender21WM_operator_name_callEPNS_8bContextEPKcNS_2wm13OpCallContext"
-                             "EPNS_10PointerRNAEPKNS_7wmEventE")
-_OP_NAME_CALL.restype = ctypes.c_int
-_OP_NAME_CALL.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int8, ctypes.c_void_p, ctypes.c_void_p]
-_EXEC_DEFAULT = 6  # `wm::OpCallContext::ExecDefault`.
-_OP_STATUS = ((1, "RUNNING_MODAL"), (2, "CANCELLED"), (4, "FINISHED"), (8, "PASS_THROUGH"), (32, "INTERFACE"))
-
-
 def _jobs_dynamic_paint_canvas(directory):
     ob = _jobs_mesh("Canvas", bpy.ops.mesh.primitive_grid_add, x_subdivisions=20, y_subdivisions=20)
     ob.modifiers.new("DynamicPaint", 'DYNAMIC_PAINT')
@@ -3645,20 +3636,46 @@ def _jobs_dynamic_paint_canvas(directory):
 
 def _jobs_start_dynamic_paint(directory):
     ob = _jobs_dynamic_paint_canvas(directory)
-    with bpy.context.temp_override(**_jobs_window(), object=ob, active_object=ob):
-        # Started as its button starts it (ROUND7 U4d).
-        status = _OP_NAME_CALL(bpy.context.as_pointer(), b"DPAINT_OT_bake", _EXEC_DEFAULT, None, None)
-        return {name for bit, name in _OP_STATUS if status & bit}
+    bpy.context.view_layer.objects.active = ob
+    # Started by the Properties view's own Bake button, pressed through the bridge as the shell
+    # presses it (ROUND7 UP-2b). The bake's exec now bakes in place, so the walker runs it by
+    # invoke and the bake runs as a job. Its panels are opened first, as a tap opens them.
+    subscription = subscribe("properties", tab="PHYSICS", properties=True)
+    opened = set()
+    try:
+        for attempt in range(8):
+            pump()
+            nodes = views.get(subscription, {"nodes": {}})["nodes"]
+            buttons = [key for key, node in nodes.items()
+                       if node.get("operator") == "DPAINT_OT_bake" or "DPAINT_OT_bake" in key]
+            if buttons:
+                invoke(subscription, buttons[0], 620)
+                for _ in range(3):
+                    pump()
+                    if 620 in acks:
+                        break
+                return {"button: %s" % acks.get(620)}
+            panels = [key for key, node in nodes.items() if node.get("content") == "Panel" and key not in opened and
+                      ("dynamic_paint" in key or "dp_canvas_output" in key)]
+            for index, key in enumerate(panels):
+                opened.add(key)
+                invoke(subscription, key, 621 + 10 * attempt + index, op=Op.Op.Open)
+        nodes = views.get(subscription, {"nodes": {}})["nodes"]
+        return {"button not found; panels opened: %s; nodes: %s" % (sorted(opened), sorted(
+            (key, node.get("label"), node.get("content")) for key, node in nodes.items()
+            if "dp" in key.lower() or "paint" in (node.get("label") or "").lower() or "Bake" in (node.get("label") or "")))}
+    finally:
+        lib.WM_native_ui_unsubscribe(subscription)
 
 
 def _jobs_start_dynamic_paint_bpy_ops(directory):
     ob = _jobs_dynamic_paint_canvas(directory)
     with bpy.context.temp_override(**_jobs_window(), object=ob, active_object=ob):
-        # Started as a script starts it (ROUND7 UP-2). The bake returns FINISHED with its job
-        # running. `bpy.ops` used to evaluate the view layer again on this thread while the job
-        # evaluated the same canvas, a use after free in 1 run of 3. Blender's fix skips that
-        # evaluation while a job holds the interface lock.
-        return bpy.ops.dpaint.bake()
+        # Started as a script starts it when it wants the job (ROUND7 UP-2, UP-2b). A plain call
+        # bakes in place now, so a script asks for the job with 'INVOKE_DEFAULT', which returns
+        # RUNNING_MODAL. `bpy.ops` evaluates the view layer around later calls. Blender's fix of
+        # UP-2 skips that while a job holds the interface lock, so it does not meet the job.
+        return bpy.ops.dpaint.bake('INVOKE_DEFAULT')
 
 
 def _jobs_start_alembic(directory):

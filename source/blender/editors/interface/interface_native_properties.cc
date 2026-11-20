@@ -4129,16 +4129,28 @@ static std::string panels_walk(bContext *C,
     }
   }
   if (operator_type) {
-    const bContextStore *previous = CTX_store_get(C);
-    CTX_store_set(C, operator_context.get());
     /* Panel buttons such as a modifier's delete button name their target only through the
-     * context store, which the operator reads in invoke (as a click in Blender would). */
-    const wm::OpCallContext call = operator_context && operator_type->invoke && !operator_exec ?
+     * context store, which the operator reads in invoke (as a click in Blender would).
+     * An operator with a modal step runs by invoke too, unless it is flagged blocking as the
+     * pointer's tools are (eyedroppers, annotate, transform). Its exec may do in place what its
+     * invoke starts as a job, as the bakes do, which would hold the interface for the whole bake
+     * with no progress and no Stop. The job then runs while the operator stays modal, which
+     * counts as done. */
+    const bool runs_modal = operator_type->modal && !(operator_type->flag & OPTYPE_BLOCKING);
+    const wm::OpCallContext call = (operator_context || runs_modal) && operator_type->invoke &&
+                                           !operator_exec ?
                                        wm::OpCallContext::InvokeDefault :
                                        wm::OpCallContext::ExecDefault;
+    if (call == wm::OpCallContext::InvokeDefault && operator_type->modal) {
+      /* A modal operator keeps the editor it started in for its events: the one shown, not this
+       * walk's detached editor, which is freed when the walk returns. */
+      detached_context.reset();
+    }
+    const bContextStore *previous = CTX_store_get(C);
+    CTX_store_set(C, operator_context.get());
     if (WM_operator_poll_context(C, operator_type, call)) {
       applied = WM_operator_name_call_ptr(C, operator_type, call, operator_properties, nullptr) &
-                OPERATOR_FINISHED;
+                (OPERATOR_FINISHED | OPERATOR_RUNNING_MODAL);
     }
     CTX_store_set(C, previous);
     if (operator_properties) {
