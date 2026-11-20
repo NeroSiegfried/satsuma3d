@@ -2456,7 +2456,14 @@ def tick_touch():
                 problems.append("no scrubbing region in the map with the Sequencer preview's shown")
             else:
                 report["scrubbing_rect"] = list(scrubbing)
-                expect("the Sequencer preview's scrubbing region", _centre(scrubbing), "canvas")
+                # ROUND6 DESK-4 amended Stage 13: a time scrub is its control's both ways (a drag
+                # moves the frame), answered as "<region> TIME SCRUB"; U1 A3 had it as a canvas,
+                # which also meant "a finger scrubs, it does not scroll" (ROUND7 U4e, the take-in).
+                answer = expect("the Sequencer preview's scrubbing region",
+                                _point_answering(scrubbing, "SEQUENCE_EDITOR SCRUBBING TIME SCRUB"),
+                                "interface", takes="both")
+                if answer["where"] != "SEQUENCE_EDITOR SCRUBBING TIME SCRUB":
+                    problems.append("the scrubbing region answers as %s, not its time scrub" % answer["where"])
             # ROUND7 U1 A3: 5.3's Project editor (`SPACE_PROJECT`, R7-14) is settings, as Preferences:
             # interface, a finger scrolls it.
             _window = _view3d()[0]
@@ -2474,7 +2481,11 @@ def tick_touch():
                 expect("the Project editor", _centre(project), "interface")
             # ROUND6 DESK-4 (H8): every editor's main region is placed, row lists as interface.
             touch_state["editors"] = list(TOUCH_EDITORS)
-            touch_state["area"] = next(a for a in _view3d()[0].screen.areas if a.type == 'DOPESHEET_EDITOR')
+            # In the 3D View's area, the largest, not the timeline's (ROUND7 U4e, the take-in): on 5.3 a
+            # Dope Sheet there shows its 50 px footer (5.2's playback controls) and leaves its main
+            # region 2 px, all of it the time scrub; and in Properties' 506 px a Dope Sheet's 400 px
+            # channels and its sidebar leave its main region under the sidebar. Put back after.
+            touch_state["area"] = next(a for a in _view3d()[0].screen.areas if a.type == 'VIEW_3D')
             return 0.1
         editors = touch_state.get("editors")
         if editors is not None:
@@ -2492,7 +2503,7 @@ def tick_touch():
                 area.tag_redraw()
                 touch_state["checking"] = (ui_type, kind)
                 return 0.5
-            area.ui_type = 'TIMELINE'
+            area.ui_type = 'VIEW_3D'
             finish("done" if not problems else "error")
             return None
     except Exception:
