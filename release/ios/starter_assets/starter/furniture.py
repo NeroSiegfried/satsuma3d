@@ -125,7 +125,10 @@ def _lathe(tree, rings, segments, level=0, creases=(), fill="NGON"):
                 near = tree.math("LESS_THAN", tree.math("ABSOLUTE", tree.math(
                     "SUBTRACT", ring_attribute, index)), 0.01)
                 crease = tree.math("MAXIMUM", crease, near)
+        # Since Blender 5.2 the limit surface is refined to Quality (default 3) instead of Level.
+        # Quality equal to Level keeps the shape and the evaluation time of Blender 5.1.
         mesh = tree.n("GeometryNodeSubdivisionSurface", Mesh=mesh, Level=level,
+                      Quality=level if isinstance(level, int) else None,
                       Edge_Crease=crease).outputs[0]
     if creases:
         mesh = tree.n("GeometryNodeRemoveAttribute", Geometry=mesh, Name="ring").outputs[0]
@@ -335,7 +338,7 @@ def chair():
 
     pad = tree.n("GeometryNodeMeshCube", Size=tree.xyz(sub(seat, 0.03), sub(seat, 0.03),
                                                         0.05)).outputs["Mesh"]
-    pad = tree.n("GeometryNodeSubdivisionSurface", Mesh=pad, Level=3,
+    pad = tree.n("GeometryNodeSubdivisionSurface", Mesh=pad, Level=3, Quality=3,
                  Edge_Crease=0.75).outputs[0]
     pad = tree.transform(pad, translation=tree.xyz(0.0, -0.005, add(seat_height, 0.018)))
     pad = tree.material(tree.smooth(pad), cushion_material)
@@ -995,7 +998,7 @@ def dice():
     cx, cy, cz = tree.separate(_position(tree))
     cage = tree.n("GeometryNodeSetPosition", Geometry=cage,
                   Position=tree.xyz(pull(cx), pull(cy), pull(cz))).outputs[0]
-    cube = tree.n("GeometryNodeSubdivisionSurface", Mesh=cage, Level=3).outputs[0]
+    cube = tree.n("GeometryNodeSubdivisionSurface", Mesh=cage, Level=3, Quality=3).outputs[0]
     positions, normals = _pips(0.26)
     pip_index = _index(tree)
     pip_normal = _index_switch(tree, "VECTOR", pip_index, normals)

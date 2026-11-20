@@ -656,7 +656,7 @@ def snow_cover():
                                      scale=tree.math("MULTIPLY", depth_limit, 0.03))).outputs[0]
     shell = tree.n("GeometryNodeExtrudeMesh", Mesh=shell, mode="FACES", Individual=False,
                    Offset=tree.xyz(z=1.0), Offset_Scale=depth).outputs["Mesh"]
-    shell = tree.n("GeometryNodeSubdivisionSurface", Mesh=shell, Level=1).outputs[0]
+    shell = tree.n("GeometryNodeSubdivisionSurface", Mesh=shell, Level=1, Quality=1).outputs[0]
     shell = tree.material(tree.smooth(shell), material)
 
     # Gizmos: the depth on top of the snow, the slope limit as a dial on the +X side turning
