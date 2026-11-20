@@ -3628,7 +3628,7 @@ _EXEC_DEFAULT = 6  # `wm::OpCallContext::ExecDefault`.
 _OP_STATUS = ((1, "RUNNING_MODAL"), (2, "CANCELLED"), (4, "FINISHED"), (8, "PASS_THROUGH"), (32, "INTERFACE"))
 
 
-def _jobs_start_dynamic_paint(directory):
+def _jobs_dynamic_paint_canvas(directory):
     ob = _jobs_mesh("Canvas", bpy.ops.mesh.primitive_grid_add, x_subdivisions=20, y_subdivisions=20)
     ob.modifiers.new("DynamicPaint", 'DYNAMIC_PAINT')
     with bpy.context.temp_override(**_jobs_window(), object=ob, active_object=ob):
@@ -3640,13 +3640,25 @@ def _jobs_start_dynamic_paint(directory):
     surface.frame_start, surface.frame_end = 1, 5000
     with bpy.context.temp_override(**_jobs_window(), object=ob, active_object=ob):
         bpy.ops.mesh.uv_texture_add() if not ob.data.uv_layers else None
-        # Started as its button starts it, not by `bpy.ops` (ROUND7 U4d): the bake returns FINISHED
-        # with its job running, and `bpy.ops` then evaluates the view layer's depsgraph again on
-        # this thread while the job evaluates the same one: two threads in
-        # `dynamicPaint_Modifier_do` on one object, a use after free (1 run in 3; Blender 5.3.0's own,
-        # reached only by a script, never by the button).
+    return ob
+
+
+def _jobs_start_dynamic_paint(directory):
+    ob = _jobs_dynamic_paint_canvas(directory)
+    with bpy.context.temp_override(**_jobs_window(), object=ob, active_object=ob):
+        # Started as its button starts it (ROUND7 U4d).
         status = _OP_NAME_CALL(bpy.context.as_pointer(), b"DPAINT_OT_bake", _EXEC_DEFAULT, None, None)
         return {name for bit, name in _OP_STATUS if status & bit}
+
+
+def _jobs_start_dynamic_paint_bpy_ops(directory):
+    ob = _jobs_dynamic_paint_canvas(directory)
+    with bpy.context.temp_override(**_jobs_window(), object=ob, active_object=ob):
+        # Started as a script starts it (ROUND7 UP-2). The bake returns FINISHED with its job
+        # running. `bpy.ops` used to evaluate the view layer again on this thread while the job
+        # evaluated the same canvas, a use after free in 1 run of 3. Blender's fix skips that
+        # evaluation while a job holds the interface lock.
+        return bpy.ops.dpaint.bake()
 
 
 def _jobs_start_alembic(directory):
@@ -3695,6 +3707,10 @@ def _jobs_start_fluid(directory):
 
 
 _JOBS_STARTED["OBJECT_SIM_FLUID"] = _jobs_start_fluid
+# Job types started a second way, each a step of its own after the first: (step name, starter).
+_JOBS_STARTED_AGAIN = {
+    "DPAINT_BAKE": ("DPAINT_BAKE by bpy.ops", _jobs_start_dynamic_paint_bpy_ops),
+}
 _jobs = {"queue": None, "current": None}
 
 
@@ -3725,7 +3741,11 @@ def tick_jobs():
             subs["jobs"] = subscribe("jobs")
             subs["render"] = subscribe("render")
             _jobs["types"] = types
-            _jobs["queue"] = list(_JOBS_STARTED)
+            _jobs["queue"] = []
+            for name, start in _JOBS_STARTED.items():
+                _jobs["queue"].append((name, name, start))
+                if name in _JOBS_STARTED_AGAIN:
+                    _jobs["queue"].append((_JOBS_STARTED_AGAIN[name][0], name, _JOBS_STARTED_AGAIN[name][1]))
             return 0.3
         current = _jobs["current"]
         now = time.monotonic()
@@ -3748,11 +3768,11 @@ def tick_jobs():
                 finish("done" if not failed and not report["unlisted_types"] and not report["stale_types"]
                        else "error")
                 return None
-            name = _jobs["queue"].pop(0)
+            name, job_type, start = _jobs["queue"].pop(0)
             entry = report["jobs"][name] = {}
-            _jobs["current"] = {"name": name, "value": _jobs["types"][name], "started": now}
+            _jobs["current"] = {"name": name, "value": _jobs["types"][job_type], "started": now}
             try:
-                entry["start"] = sorted(_JOBS_STARTED[name](REPORT.rsplit("/", 1)[0]))
+                entry["start"] = sorted(start(REPORT.rsplit("/", 1)[0]))
             except Exception as ex:
                 entry["error"] = "could not start: %s" % ex
                 _jobs["current"] = None
