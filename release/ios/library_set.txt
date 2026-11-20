@@ -26,12 +26,13 @@
 # `apple_runtime_rebuilt` target builds the `built` folders, `apple_runtime_harvest` harvests
 # (release/ios/README.md).
 #
-# This set (ROUND7 U2, 2026-11-19/20): Blender 5.3.0's pins. The 65 folders of the previous set
+# This set (ROUND7 U2b, 2026-11-20; U2's first build held the builder's home path and was replaced):
+# Blender 5.3.0's pins. The 65 folders of the previous set
 # (`lib-ios_arm64` at f9d24920, Blender 5.1.2's pins), 24 rebuilt here and 41 carried. Draco,
 # meshoptimizer, KTX, Jolt and OpenTimelineIO are not in it (R7-13).
 
-identity stamp satsuma-ios-arm64-5.3.0-u2
-from this source's builder (`build_files/build_environment`, APPLE_TARGET_DEVICE=ios) on the owner's Mac for ROUND7 U2, the `built` folders; the `carried` folders from https://projects.blender.org/WilliamReynish/lib-ios_arm64.git at f9d24920 (branch python-3.13)
+identity stamp satsuma-ios-arm64-5.3.0-u2b
+from this source's builder (`build_files/build_environment`, APPLE_TARGET_DEVICE=ios) under the neutral root /Users/Shared/satsuma3d on the owner's Mac for ROUND7 U2b, the `built` folders; the `carried` folders from https://projects.blender.org/WilliamReynish/lib-ios_arm64.git at f9d24920 (branch python-3.13)
 
 library abseil abseil ABSEIL_VERSION 20250814.1
 library alembic alembic ALEMBIC_VERSION 1.8.3

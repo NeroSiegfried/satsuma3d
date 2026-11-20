@@ -191,7 +191,8 @@ class LibrarySetTest(unittest.TestCase):
         self.assertNotIn(str(release), config)
         self.assertIn('${CMAKE_CURRENT_LIST_DIR}/../../../../png/include', config)
         self.assertIn('${pcfiledir}/../../../png', (new / 'png/lib/pkgconfig/libpng.pc').read_text())
-        self.assertIn("'/opt/satsuma/deps_ios/png/src'", (new / 'png/share/sysconfig.py').read_text())
+        # Other files keep the build root they name (a neutral root, README; U2b).
+        self.assertIn("'%s/png/src'" % (self.dir / 'build'), (new / 'png/share/sysconfig.py').read_text())
         self.assertEqual((new / 'png/lib/libpng.a').read_bytes(), b'\0archive')
         stamp = (new / '.satsuma_library_set').read_text()
         self.assertIn('built png\n', stamp)
@@ -237,8 +238,32 @@ class LibrarySetTest(unittest.TestCase):
             self.harvest(release, self.dir / 'b')
         self.origin_record()
         (release / 'png/share/notes.txt').write_text('made in %s/somewhere\n' % Path.home())
-        with self.assertRaisesRegex(harvest_library_set.Refused, 'home folder'):
+        with self.assertRaisesRegex(harvest_library_set.Refused, '1 files of the set hold the home folder'):
             self.harvest(release, self.dir / 'c')
+        self.assertFalse((self.dir / 'c/.satsuma_library_set').exists())
+
+    def test_harvest_refuses_any_file_holding_the_home_folder(self):
+        """U2b: binary or text, built or carried; the count and up to ten files are named."""
+        import harvest_library_set
+        release = self.harvest_fixture()
+        self.origin_record()
+        clean = self.dir / 'clean'
+        self.harvest(release, clean)
+        self.assertEqual(harvest_library_set.files_holding_home(clean), [])
+        for n in range(12):  # archives keep the folder they were built in (`__FILE__`)
+            (release / ('png/lib/part%02d.a' % n)).write_bytes(b'\0\x01obj\0%s/src/x.c\0' % str(Path.home()).encode())
+        with self.assertRaises(harvest_library_set.Refused) as refused:
+            self.harvest(release, self.dir / 'dirty')
+        message = str(refused.exception)
+        self.assertIn('12 files of the set hold the home folder', message)
+        self.assertEqual(message.count('part'), 10)
+        self.assertFalse((self.dir / 'dirty/.satsuma_library_set').exists())
+        # A made-up home, so the finder itself is shown to read binary files.
+        tree = self.dir / 'tree'
+        (tree / 'a').mkdir(parents=True)
+        (tree / 'a/lib.a').write_bytes(b'\0\0/home/someone/build\0')
+        (tree / 'a/ok.a').write_bytes(b'\0\0/opt/satsuma/deps_ios\0')
+        self.assertEqual(harvest_library_set.files_holding_home(tree, '/home/someone'), ['a/lib.a'])
 
     def test_origin_lines_must_cover_every_library_and_need_a_stamp(self):
         self.record(identity='stamp built-here-1', extra='built png\n')
@@ -267,6 +292,8 @@ class LibrarySetTest(unittest.TestCase):
         with redirect_stdout(out):
             status = check_library_set.check(real, ROOT)
         self.assertEqual(status, 0, out.getvalue())
+        import harvest_library_set  # U2b: built under a neutral root, no file holds a home folder
+        self.assertEqual(harvest_library_set.files_holding_home(real), [])
 
     def test_the_twelve_are_built_here_at_the_pins(self):
         record = check_library_set.parse_record((ROOT / check_library_set.RECORD).read_text())
@@ -295,7 +322,7 @@ class LibrarySetTest(unittest.TestCase):
         folders = {folder for _name, folder, _variable, _version in record['libraries']}
         # The 5.1.2 app's link line (ROUND7 trial, T5.1): 44 folders, Python, FlatBuffers.
         self.assertEqual(len(folders), 46)
-        self.assertEqual(record['identity'], ('stamp', 'satsuma-ios-arm64-5.3.0-u2'))
+        self.assertEqual(record['identity'], ('stamp', 'satsuma-ios-arm64-5.3.0-u2b'))
         # Every folder of the previous set is built here or carried from it (U2, R7-12).
         self.assertEqual({commit for commit, _why in record['carried'].values()}, {PREVIOUS_COMMIT})
         previous = next((path for path in PREVIOUS_SETS if (path / '.git').exists()), None)

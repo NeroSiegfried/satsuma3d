@@ -290,8 +290,7 @@ if(WITH_APPLE_CROSSPLATFORM)
   endforeach()
   add_custom_target(apple_runtime_rebuilt DEPENDS ${_apple_rebuilt_targets})
   add_custom_target(apple_runtime_harvest
-    COMMAND ${CMAKE_COMMAND} -E env CMAKE_DEPS_CROSSCOMPILE_BUILDDIR=${CMAKE_DEPS_CROSSCOMPILE_BUILDDIR}
-      python3 ${CMAKE_SOURCE_DIR}/../../release/ios/harvest_library_set.py
+    COMMAND python3 ${CMAKE_SOURCE_DIR}/../../release/ios/harvest_library_set.py
         --release ${LIBDIR}
         --libdir ${HARVEST_TARGET}
         --carry-from ${APPLE_LIBRARY_SET_CARRY_FROM}

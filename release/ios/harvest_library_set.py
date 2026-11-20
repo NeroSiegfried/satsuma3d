@@ -15,13 +15,17 @@ packages and pkg-config files), which is what the app's configure reads. The rec
     built <folder>                                   from `--release`, built by this builder
     carried <folder> from <commit> because <reason>  from the old set, a git checkout at <commit>
 
-Then, in the folders taken from `--release`:
+Then, in the folders taken from `--release`, the builder's absolute paths in CMake package files and
+pkg-config files become paths relative to the file (`${CMAKE_CURRENT_LIST_DIR}`, `${pcfiledir}`), so
+the set works wherever it is put. Other files keep the build root they name (Python's build
+configuration and its compiled `.pyc` alike; rewriting the text and not the `.pyc` made them
+disagree in U2).
 
-- the builder's absolute paths in CMake package files and pkg-config files become paths relative to
-  the file (`${CMAKE_CURRENT_LIST_DIR}`, `${pcfiledir}`), so the set works wherever it is put;
-- in every other text file (Python's build configuration, which the app ships), the build folders
-  are named by a neutral prefix, so no path of this Mac goes into the app; a text file that still
-  names the home folder afterwards refuses the harvest.
+Then every file of the set, binary or text, built or carried, is read for the home folder of whoever
+runs the harvest: one that holds it refuses the harvest (the count and up to ten files are named)
+and the set is not stamped. Archives keep the folder they were built in (configure lines,
+`__FILE__`), and these files go into the app, so the libraries are built under a root that is the
+same for anyone (`/Users/Shared/satsuma3d`; README), never under a home folder (ROUND7 U2b).
 
 It ends by stamping the set (`stamp_library_set.py`) with the record's identity and one line per
 folder, which `check_library_set.py` compares with the record. It refuses an output folder that is
@@ -41,11 +45,9 @@ sys.path.insert(0, str(HERE))
 import check_library_set  # noqa: E402
 import stamp_library_set  # noqa: E402
 
-NEUTRAL = '/opt/satsuma/deps_ios'
 # What the builder's configure writes into HARVEST_TARGET itself (upstream's list of every
 # dependency, `deps_md.cmake`); kept.
 BUILDER_WRITES = {'deps.md'}
-NEUTRAL_HOST = '/opt/satsuma/deps_host'
 
 
 class Refused(Exception):
@@ -73,11 +75,10 @@ def is_text(path):
         return None
 
 
-def relocate(libdir, folders, release, extra_prefixes):
-    """Rewrite the builder's paths in the text files of `folders`. Returns (files changed, problems)."""
+def relocate(libdir, folders, release):
+    """Make the builder's paths in the CMake and pkg-config files of `folders` relative. Returns the count."""
     release_forms = sorted({str(release), os.path.realpath(release)}, key=len, reverse=True)
-    home = str(Path.home())
-    changed, problems = 0, []
+    changed = 0
     for folder in folders:
         for path in sorted((libdir / folder).rglob('*')):
             if path.is_symlink() or not path.is_file():
@@ -87,20 +88,32 @@ def relocate(libdir, folders, release, extra_prefixes):
                 continue
             new = text
             relative = os.path.relpath(libdir, path.parent)
+            if path.suffix not in ('.cmake', '.pc'):
+                continue
             if path.suffix == '.cmake':
                 for form in release_forms:
                     new = new.replace(form + '/', '${CMAKE_CURRENT_LIST_DIR}/%s/' % relative)
             elif path.suffix == '.pc':
                 for form in release_forms:
                     new = new.replace(form + '/', '${pcfiledir}/%s/' % relative)
-            for prefix, neutral in extra_prefixes:
-                new = new.replace(prefix, neutral)
             if new != text:
                 path.write_text(new, encoding='utf-8')
                 changed += 1
-            if home in new:
-                problems.append(str(path.relative_to(libdir)))
-    return changed, problems
+    return changed
+
+
+def files_holding_home(libdir, home=None):
+    """Every regular file under `libdir` whose bytes hold the home folder (as given and resolved)."""
+    home = home or str(Path.home())
+    needles = {form.encode() for form in (home.rstrip('/') + '/', os.path.realpath(home).rstrip('/') + '/')}
+    found = []
+    for path in sorted(Path(libdir).rglob('*')):
+        if path.is_symlink() or not path.is_file():
+            continue
+        data = path.read_bytes()
+        if any(needle in data for needle in needles):
+            found.append(str(path.relative_to(libdir)))
+    return found
 
 
 def harvest(release, libdir, source, carry_from=None, out=print):
@@ -135,15 +148,13 @@ def harvest(release, libdir, source, carry_from=None, out=print):
         shutil.copytree(Path(carry_from) / folder, libdir / folder, symlinks=True)
     out('Harvest: %d folders built here from %s, %d carried from the old set' % (len(built), release, len(carried)))
 
-    build_root = release.parent
-    prefixes = [(os.path.realpath(build_root), NEUTRAL), (str(build_root), NEUTRAL)]
-    host = os.environ.get('CMAKE_DEPS_CROSSCOMPILE_BUILDDIR')
-    if host:
-        prefixes += [(os.path.realpath(host), NEUTRAL_HOST), (host, NEUTRAL_HOST)]
-    changed, problems = relocate(libdir, built, release, prefixes)
-    out('Harvest: %d text files made relative or neutral' % changed)
-    if problems:
-        raise Refused('text files still name the home folder: %s' % ', '.join(problems[:10]))
+    changed = relocate(libdir, built, release)
+    out('Harvest: %d CMake and pkg-config files made relative' % changed)
+    holding = files_holding_home(libdir)
+    if holding:
+        raise Refused('%d files of the set hold the home folder (%s), not stamped; build under a neutral '
+                      'root (README): %s' % (len(holding), Path.home(), ', '.join(holding[:10])))
+    out('Harvest: no file of the set holds the home folder')
 
     commit = subprocess.run(['git', '-C', str(source), 'rev-parse', 'HEAD'], capture_output=True,
                             text=True).stdout.strip() or 'unknown'
