@@ -134,8 +134,11 @@ main() {
   step configure
   local team_args=()
   [ -n "$TEAM_ID" ] && team_args=(-DCMAKE_XCODE_ATTRIBUTE_DEVELOPMENT_TEAM="$TEAM_ID")
+  # CMAKE_SYSTEM_NAME=iOS: a new folder does not configure without it under 5.3's CMake files
+  # (ROUND7 U1 B2; the README's one command names it too).
   cmake -S "$checkout" -B "$BUILD_DIR" -G Xcode \
     -UIOS_APP_ICON -UIOS_APP_ICON_NAME \
+    -DCMAKE_SYSTEM_NAME=iOS \
     -DWITH_APPLE_CROSSPLATFORM=ON -DAPPLE_TARGET_DEVICE=ios \
     -DIOS_MIN_DEPLOYMENT_TARGET="$MINIMUM_OS" \
     -DLIBDIR="$LIBDIR" \
@@ -186,7 +189,9 @@ main() {
     echo "  reusing $replacements"
   else
     rm -rf "$replacements"
-    "$release/build_numpy_ios.sh" "$BUILD_DIR/numpy" "$replacements" > "$logs/numpy.log" 2>&1 \
+    # Against the iOS Python of the set this build links (LIBDIR), not the checkout's
+    # `lib/ios_arm64`, which may be another set or empty (ROUND7 U3).
+    TARGET_PYTHON="$LIBDIR/python" "$release/build_numpy_ios.sh" "$BUILD_DIR/numpy" "$replacements" > "$logs/numpy.log" 2>&1 \
       || fail_log numpy
     tail -1 "$logs/numpy.log"
   fi
