@@ -6498,73 +6498,168 @@ void bridge_desktop_scale_set(bContext *C, const float scale)
   views::view_type_dirty("settings");
 }
 
-/**
- * After the shell toggles full screen (ROUND7 UF-1). #ED_screen_state_toggle moves an editor's
- * regions into another area (#ED_area_data_swap) and, on the way back, frees the full-screen
- * area, but leaves the regions' message-bus subscriptions as they were. The 3D View's tool
- * refresh (#WM_toolsystem_do_msg_notify_tag_refresh) names the area it was made in, so until the
- * region draws again and subscribes anew, a message such as an object's mode reaches a freed
- * area, which it reads and writes. That is Blender 5.3.0's own (5.1.2 has it too); the shell
- * toggles full screen on every switch of interface and every opened file, so after its own
- * toggles it drops the screen's subscriptions here, and each region makes them again when it
- * draws, for the area it is in.
- */
-static void bridge_screen_subscriptions_reset(bContext *C, wmWindow *win)
+/* -------------------------------------------------------------------- */
+/** \name Message-bus subscriptions that name a freed area (ROUND7 UF-1, UF-2)
+ *
+ * Two kinds of message-bus subscription keep an area as their user data while a region owns
+ * them: the 3D View's tool refresh (#WM_toolsystem_do_msg_notify_tag_refresh) and the File
+ * Browser's area refresh (#ED_area_do_msg_notify_tag_refresh). #ED_screen_state_toggle moves
+ * regions between areas (#ED_area_data_swap) and, leaving full screen, frees the full-screen
+ * area; the moved region keeps its subscriptions until it draws again. A message handled before
+ * that, such as an object's mode, reads the freed area and writes into it. That is Blender
+ * 5.3.0's own (5.1.2 has it too), reached by every full-screen toggle: the shell's, Blender's own
+ * maximize and Focus Mode, Back to Previous, and the full-screen temporary editors. The guard
+ * is one: #WM_native_ui_msgbus_guard runs where messages are handled, before
+ * #WM_msgbus_handle, and points each such subscription at the area its region is in now, or
+ * drops it when its region is in none.
+ * \{ */
+
+namespace {
+
+/** The kinds of subscription whose user data is an area. A sweep in
+ * `tests/python/bl_native_shell_sources.py` fails on a subscription that keeps an area with a
+ * notify not listed here. */
+bool msgbus_names_area(const wmMsgSubscribeValue &params)
 {
-  wmWindowManager *wm = CTX_wm_manager(C);
-  bScreen *screen = win ? WM_window_get_active_screen(win) : nullptr;
-  if (wm == nullptr || screen == nullptr || wm->runtime->message_bus == nullptr) {
-    return;
-  }
-  for (ScrArea &area : screen->areabase) {
+  return ELEM(params.notify, WM_toolsystem_do_msg_notify_tag_refresh, ED_area_do_msg_notify_tag_refresh);
+}
+
+struct MsgbusGuardStats {
+  int passes = 0;
+  int checked = 0;
+  int retargeted = 0;
+  int dropped = 0;
+  /** With #msgbus_guard_verify: subscriptions naming a freed area found when a message was about
+   * to be handled, after the guard. Never more than 0. */
+  int violations = 0;
+  double seconds = 0.0;
+};
+MsgbusGuardStats msgbus_guard_stats;
+/** Set by the Mac harness: recount after the guard in every pass that handles a message. */
+bool msgbus_guard_verify = false;
+
+/** Every area a window shows or a screen keeps, with the area each shown region is in. */
+void msgbus_live_areas(Main *bmain,
+                       wmWindowManager *wm,
+                       Set<const void *> &r_areas,
+                       Map<const void *, ScrArea *> &r_region_areas)
+{
+  auto add = [&](ScrArea &area) {
+    r_areas.add(&area);
     for (ARegion &region : area.regionbase) {
-      WM_msgbus_clear_by_owner(wm->runtime->message_bus, &region);
-      ED_region_tag_redraw(&region);
+      r_region_areas.add(&region, &area);
+    }
+  };
+  for (wmWindow &win : wm->windows) {
+    for (ScrArea &area : win.global_areas.areabase) {
+      add(area);
+    }
+  }
+  for (bScreen &screen : bmain->screens) {
+    for (ScrArea &area : screen.areabase) {
+      add(area);
     }
   }
 }
 
-/** For the Mac harness (ROUND7 UF-1): how many message-bus subscriptions name, as their user
- * data, an area that no window's screen has. Two kinds name an area: the 3D View's tool refresh
- * and the File Browser's area refresh; one that names a freed area is the use after free
- * #bridge_screen_subscriptions_reset prevents. */
-extern "C" int WM_native_ui_test_stale_area_subscriptions()
+int msgbus_stale_count(Main *bmain, wmWindowManager *wm)
 {
-  wmWindowManager *wm = G_MAIN ? G_MAIN->wm.first() : nullptr;
-  if (wm == nullptr || wm->runtime->message_bus == nullptr) {
-    return 0;
-  }
   Set<const void *> areas;
-  for (wmWindow &win : wm->windows) {
-    for (const ScrArea &area : win.global_areas.areabase) {
-      areas.add(&area);
-    }
-    if (const bScreen *screen = WM_window_get_active_screen(&win)) {
-      for (const ScrArea &area : screen->areabase) {
-        areas.add(&area);
-      }
-    }
-  }
-  /* Areas of screens not shown (a maximized area's normal screen) are kept, not freed. */
-  for (const bScreen &screen : G_MAIN->screens) {
-    for (const ScrArea &area : screen.areabase) {
-      areas.add(&area);
-    }
-  }
+  Map<const void *, ScrArea *> region_areas;
+  msgbus_live_areas(bmain, wm, areas, region_areas);
   int stale = 0;
   for (wmMsgSubscribeKey &key : wm->runtime->message_bus->messages) {
     for (wmMsgSubscribeValueLink &link : key.values) {
-      if (ELEM(link.params.notify,
-               WM_toolsystem_do_msg_notify_tag_refresh,
-               ED_area_do_msg_notify_tag_refresh) &&
-          !areas.contains(link.params.user_data))
-      {
+      if (msgbus_names_area(link.params) && !areas.contains(link.params.user_data)) {
         stale++;
       }
     }
   }
   return stale;
 }
+
+}  // namespace
+
+void WM_native_ui_msgbus_guard(bContext *C)
+{
+  wmWindowManager *wm = CTX_wm_manager(C);
+  Main *bmain = CTX_data_main(C);
+  wmMsgBus *mbus = wm ? wm->runtime->message_bus : nullptr;
+  /* Only a pass that handles a message can reach a freed area. */
+  if (mbus == nullptr || bmain == nullptr || mbus->messages_tag_count == 0) {
+    return;
+  }
+  const double start = BLI_time_now_seconds();
+  msgbus_guard_stats.passes++;
+  Set<const void *> areas;
+  Map<const void *, ScrArea *> region_areas;
+  msgbus_live_areas(bmain, wm, areas, region_areas);
+  Vector<void *> owners_to_drop;
+  for (wmMsgSubscribeKey &key : mbus->messages) {
+    for (wmMsgSubscribeValueLink &link : key.values) {
+      if (!msgbus_names_area(link.params)) {
+        continue;
+      }
+      msgbus_guard_stats.checked++;
+      if (areas.contains(link.params.user_data)) {
+        continue;
+      }
+      /* The region moved: the message is for the area it is in now. */
+      if (ScrArea *area = region_areas.lookup_default(link.params.owner, nullptr)) {
+        link.params.user_data = area;
+        ED_region_tag_redraw(static_cast<ARegion *>(link.params.owner));
+        msgbus_guard_stats.retargeted++;
+      }
+      else {
+        owners_to_drop.append_non_duplicates(link.params.owner);
+      }
+    }
+  }
+  for (void *owner : owners_to_drop) {
+    WM_msgbus_clear_by_owner(mbus, owner);
+    msgbus_guard_stats.dropped++;
+  }
+  msgbus_guard_stats.seconds += BLI_time_now_seconds() - start;
+  if (msgbus_guard_verify) {
+    msgbus_guard_stats.violations += msgbus_stale_count(bmain, wm);
+  }
+}
+
+/** For the Mac harness (ROUND7 UF-1): how many message-bus subscriptions name, as their user
+ * data, an area that no window or screen has, now. Between a full-screen toggle and the end of
+ * the pass this may be more than 0; #WM_native_ui_msgbus_guard makes it 0 before any message is
+ * handled. */
+extern "C" int WM_native_ui_test_stale_area_subscriptions()
+{
+  wmWindowManager *wm = G_MAIN ? G_MAIN->wm.first() : nullptr;
+  if (wm == nullptr || wm->runtime->message_bus == nullptr) {
+    return 0;
+  }
+  return msgbus_stale_count(G_MAIN, wm);
+}
+
+/** For the Mac harness (ROUND7 UF-2): what #WM_native_ui_msgbus_guard did so far: the passes it
+ * checked, the subscriptions it looked at, pointed at their region's area, dropped, the
+ * violations a recount found before a message was handled (from the first call on), and the time
+ * it took. */
+extern "C" void WM_native_ui_test_msgbus_guard(int *r_passes,
+                                              int *r_checked,
+                                              int *r_retargeted,
+                                              int *r_dropped,
+                                              int *r_violations,
+                                              double *r_seconds)
+{
+  /* Asking is what turns the recount on: only the harness asks. */
+  msgbus_guard_verify = true;
+  *r_violations = msgbus_guard_stats.violations;
+  *r_passes = msgbus_guard_stats.passes;
+  *r_checked = msgbus_guard_stats.checked;
+  *r_retargeted = msgbus_guard_stats.retargeted;
+  *r_dropped = msgbus_guard_stats.dropped;
+  *r_seconds = msgbus_guard_stats.seconds;
+}
+
+/** \} */
 
 /** Switch between the native interface and Blender's own, as on a Mac. */
 void bridge_interface_set(bContext *C, const bool desktop)
@@ -6583,7 +6678,6 @@ void bridge_interface_set(bContext *C, const bool desktop)
   {
     /* Leave the full-screen 3D View for the screen's editors, headers and toolbars. */
     ED_screen_state_toggle(C, win, area, SCREENFULL);
-    bridge_screen_subscriptions_reset(C, win);
     area = bridge_find_view3d_area(WM_window_get_active_screen(win));
   }
   /* The navigation gizmo moves between the native bottom-right and Blender's top-right. */
@@ -6767,7 +6861,6 @@ static bool bridge_view3d_ensure(bContext *C, wmWindow *win, bScreen *screen)
     for (ScrArea &area : screen->areabase) {
       if (!ED_area_is_global(&area)) {
         ED_screen_full_restore(C, &area);
-        bridge_screen_subscriptions_reset(C, win);
         break;
       }
     }
@@ -6828,7 +6921,6 @@ void WM_native_ui_ensure_layout(bContext *C)
   }
   if (win != nullptr && screen != nullptr && area != nullptr && screen->state == SCREENNORMAL) {
     ED_screen_state_toggle(C, win, area, SCREENFULL);
-    bridge_screen_subscriptions_reset(C, win);
     bridge_gizmo_refresh_pending = true;
   }
   else if (win != nullptr && screen != nullptr && area != nullptr && screen->state == SCREENFULL) {
