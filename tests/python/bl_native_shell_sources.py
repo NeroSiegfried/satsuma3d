@@ -731,6 +731,7 @@ LOG_KINDS = {
     'exit': 'why iOS ended the app when it reports it',
     'render': 'whether a render could go on in the background and why it paused',
     'memory': 'the memory limits set at launch and what was freed when memory ran low',
+    'msgbus': 'how often the app mended links to closed parts of the window',
 }
 writers = ''.join(path.read_text(encoding='utf-8', errors='replace')
                   for path in (SWIFT.parents[3]).rglob('*') if path.suffix in ('.cc', '.mm', '.swift'))
