@@ -45,7 +45,9 @@ def foreach_path_types():
     found = set()
     for path in (ROOT / 'source/blender/blenkernel/intern').glob('*.cc'):
         text = path.read_text(errors='replace')
-        match = re.search(r'/\*foreach_path\*/\s*([\w:]+)', text)
+        # Blender 5.1 wrote `/*foreach_path*/ image_foreach_path,`; 5.3 writes the designated
+        # initializer `.foreach_path = image_foreach_path,` (ROUND7 U4e).
+        match = re.search(r'(?:/\*foreach_path\*/|\.foreach_path\s*=)\s*([\w:]+)', text)
         if match and match.group(1) != 'nullptr':
             found.add(path.stem)
     return found

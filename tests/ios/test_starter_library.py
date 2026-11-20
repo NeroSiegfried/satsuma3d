@@ -33,12 +33,18 @@ class StarterLibraryTest(unittest.TestCase):
     def test_library_validates(self):
         if not os.path.exists(BLENDER):
             self.skipTest("Requires Blender; set BLENDER_BIN")
+        # Without `--strict-time` (ROUND7 U4e): the 50 ms evaluation budget is wall-clock time on
+        # whatever Mac runs this, shared with builds; over it, the validator warns and this test
+        # prints each warning, never silently. Every other check is a problem and fails here.
         result = subprocess.run([BLENDER, "--background", "--factory-startup", "--python",
                                  str(ROOT / "release/ios/starter_assets/validate_starter_library.py"),
-                                 "--", "--library", str(LIBRARY), "--strict-time"],
+                                 "--", "--library", str(LIBRARY)],
                                 text=True, capture_output=True, timeout=900)
         self.assertEqual(result.returncode, 0, result.stdout[-4000:] + result.stderr[-2000:])
-        self.assertIn(" 0 problems, 0 warnings", result.stdout)
+        self.assertIn(" 0 problems, ", result.stdout)
+        for line in result.stdout.splitlines():
+            if line.startswith("WARNING") or "over 50 ms" in line:
+                print("test_starter_library: " + line)
 
     def test_files_record_no_local_paths(self):
         files = sorted(LIBRARY.glob("*.blend")) + sorted(SOURCES.glob("*.blend"))

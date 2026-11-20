@@ -30,11 +30,14 @@ owed (failing since the move, each with what fails; run and expected to fail). T
 inside the app are listed in `tests/python/bl_native_test_runners.py` (ctest
 `script_native_test_runners`), which fails on a test file no runner names.
 
-Run all the `unittest` modules at once with:
+The one way to run them (ROUND7 U4e, after `ipad/main`'s `discover` runs and U4d's lists met):
+`ctest -R script_native` (the quick set and the owed set, inside Blender's Python) and
+`python3 tests/ios/mac_tests.py packaging`. A plain `discover` runs every module with no owed list
+and no packaging split; use it only to look at one module:
 
 ```sh
 BLENDER_BIN=/path/to/blender \
-python3 -m unittest discover -s tests/ios -p 'test_*.py' -v
+python3 -m unittest discover -s tests/ios -p 'test_one_module.py' -v
 ```
 
 ## Responsiveness Tests

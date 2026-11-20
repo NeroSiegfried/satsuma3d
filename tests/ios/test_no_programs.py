@@ -35,6 +35,8 @@ PLACED = {
     'scripts/addons_core/bl_pkg/tests/test_blender.py': ('why', 'tests, not shipped behaviour'),
     'scripts/addons_core/bl_pkg/tests/test_cli.py': ('why', 'tests, not shipped behaviour'),
     'scripts/addons_core/bl_pkg/tests/test_cli_blender.py': ('why', 'tests, not shipped behaviour'),
+    # Blender 5.3's asset authentication tests (ROUND7 U4e): beside the others, never run by the app.
+    'scripts/addons_core/bl_pkg/tests/test_blender_asset_auth.py': ('why', 'tests, not shipped behaviour'),
     'scripts/addons_core/bl_pkg/tests/modules/python_wheel_generate.py': ('why', 'tests, not shipped behaviour'),
     'scripts/addons_core/io_scene_gltf2/blender/exp/export.py':
         ('why', 'gltfpack: the failure is caught and the export goes on without it'),

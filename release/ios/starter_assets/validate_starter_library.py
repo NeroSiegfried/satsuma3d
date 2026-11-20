@@ -210,10 +210,18 @@ def time_evaluation(obj):
     best = math.inf
     for attempt in range(4):
         if modifier:
-            value = modifier[identifier]
+            # Blender 5.3 keeps a Geometry Nodes modifier's inputs at
+            # `modifier.properties.inputs.<identifier>.value`; 5.1 kept them as the modifier's ID
+            # properties, `modifier[identifier]` (ROUND7 U4e).
+            inputs = getattr(getattr(modifier, "properties", None), "inputs", None)
+            socket = getattr(inputs, identifier, None) if inputs is not None else None
+            value = socket.value if socket is not None else modifier[identifier]
             # Nudge and restore, so each evaluation recomputes the node tree.
-            modifier[identifier] = value + (1 if isinstance(value, int) else 1e-4) * (
-                1 if attempt % 2 == 0 else -1)
+            value += (1 if isinstance(value, int) else 1e-4) * (1 if attempt % 2 == 0 else -1)
+            if socket is not None:
+                socket.value = value
+            else:
+                modifier[identifier] = value
             modifier.node_group.interface_update(bpy.context)
         obj.update_tag(refresh={"DATA"})
         start = time.perf_counter()

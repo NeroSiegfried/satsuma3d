@@ -231,7 +231,7 @@ check("_keepFailed" in recovered, "the next open says the work was left in the a
 
 # The one other place that replaces a document's file: bytes as they were, never Blender's writer.
 REPLACERS = {
-    "restoreOpeningVersion": "File › Restore Version from Opening: the document's own bytes as it "
+    "restoreOpeningVersionAsking": "File › Restore Version from Opening (and its check step): the document's own bytes as it "
                              "opened (a clone), never a newer Blender's writing",
 }
 launch = read(LAUNCH)

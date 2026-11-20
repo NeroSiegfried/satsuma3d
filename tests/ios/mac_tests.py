@@ -35,7 +35,10 @@ QUICK = (
     'test_character_template',
     'test_device_floor',
     'test_document_identity',
+    'test_document_neighbours',
     'test_document_safety',
+    'test_export_icons',
+    'test_files_sent',
     'test_ipad_pencil',
     'test_ipad_resize',
     'test_iphone_startup',
@@ -43,9 +46,13 @@ QUICK = (
     'test_memory_caps',
     'test_native_dialogs',
     'test_native_files',
+    'test_native_templates',
+    'test_native_tool_groups',
+    'test_no_programs',
     'test_number_text',
     'test_responsive_ui',
     'test_save_space',
+    'test_starter_library',
     'test_swiftui_panels',
 )
 
@@ -59,24 +66,10 @@ PACKAGING = (
     'test_lfs_served',
 )
 
-# Failing at `b6fd878807f` (the sweep's first run, ROUND7 U4d), each with what fails. Owed to the
-# move (ROUND7 U5 list): each is a reading of 5.3 to be made again, not a change of the app here.
-OWED = {
-    'test_document_neighbours': 'test_every_type_with_paths_is_placed: finds 0 of 12 ID types with '
-                                'paths in 5.3\'s sources (the sweep\'s reading of the bpath callbacks)',
-    'test_export_icons': 'test_complete_catalog_and_toolbar_coverage: 5.3\'s toolbar names a '
-                         '`tool.builtin.primitive_*` tool the icon catalog has no entry for',
-    'test_files_sent': 'test_importable_types_are_declared: 5.3\'s file handlers `.spz`, `.otio` and '
-                       'the text strip\'s `.txt` are neither declared in the app nor listed as not '
-                       'offered',
-    'test_native_templates': 'test_real_blender_seeds: `validate_templates.py` fails on 5.3',
-    'test_native_tool_groups': 'two tests: KeyError `native_toolbar_json` (5.3 moved what they read)',
-    'test_no_programs': 'test_every_process_spawn_is_placed: 5.3\'s '
-                        '`scripts/addons_core/bl_pkg/tests/test_blender_asset_auth.py` starts a '
-                        'process and is not placed',
-    'test_starter_library': 'test_library_validates: the validator\'s `TypeError: this type doesn\'t '
-                            'support IDProperties` on 5.3',
-}
+# Failing since the move, each with what fails; empty when none is (ROUND7 U4e moved U4d's seven
+# into QUICK, each with what it was: see the comment beside each fix). A module that fails on a
+# reading of a new Blender goes here with its failure until it is mended, never quietly skipped.
+OWED = {}
 
 
 def run(names, expect_failure=False):
