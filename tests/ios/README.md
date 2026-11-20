@@ -18,6 +18,12 @@ There are three kinds:
 - `*.mm`, `*.cc` and `*.swift`: harnesses and probes the tests above build, and
   `swiftui_panels_harness`, a standalone app hosting the SwiftUI panels with recorded snapshots.
 
+On a device, `device.py` copies a test or a snapshot script into one app and launches it as a
+check launch (a scratch copy of the General template, never a person's document), and pulls the
+session log and reports. Which app it drives is one setting, `SATSUMA_DEVICE_BUNDLE` (default
+`app.platypus3d.dev`; `app.satsuma3d` for the second app), and the iPad is `SATSUMA_DEVICE`; see
+its docstring.
+
 Run the `unittest` modules with:
 
 ```sh
