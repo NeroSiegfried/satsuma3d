@@ -588,8 +588,15 @@ bool wm_apple_ios_autosave_write(wmWindowManager *wm,
   WM_native_ui_session_log("document",
                            fmt::format("auto-save not written ({}): {}", what, why).c_str());
   const std::string notice = fmt::format("{} ({})", consequence, why);
-  if (notice != told) {
-    told = notice;
+  /* The background writers (the timer, the last chance before iOS ends the app) say a cause once:
+   * every interval would only nag. A person's command (Revert, Open as Last Saved, Restore Version
+   * from Opening, Reload with Scripts) that stops says so every time, or a second press would do
+   * nothing silently (ROUND7 U4e, seen on the device). */
+  const bool background = STREQ(what, "timer") || STREQ(what, "last chance");
+  if (!background || notice != told) {
+    if (background) {
+      told = notice;
+    }
     WM_native_ui_notice(RPT_ERROR, notice.c_str());
   }
   return false;

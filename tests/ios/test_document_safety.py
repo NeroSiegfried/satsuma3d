@@ -414,6 +414,9 @@ class RecoveryIsShownTest(unittest.TestCase):
         # launch only, so the device can show the failure said and the four commands stopping.
         helper = body_of(self.doc, 'bool wm_apple_ios_autosave_write(')
         self.assertIn('!autosave_fail_for_check && WM_autosave_write(', helper)
+        # Once per cause for the background writers only; a person's command says it every time.
+        self.assertIn('STREQ(what, "timer") || STREQ(what, "last chance")', helper)
+        self.assertIn('if (!background || notice != told)', helper)
         step = body_of(self.doc, 'std::string WM_apple_ios_document_check_step(')
         refusal = step.index('BLI_getenv("PLATYPUS_SCRATCH_DOCUMENT") == nullptr')
         self.assertLess(refusal, step.index('"autosavefail on"'))
