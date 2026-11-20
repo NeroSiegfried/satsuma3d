@@ -2173,12 +2173,18 @@ static bool BLO_write_file_impl(Main *mainvar,
 /** \name File Writing (Public)
  * \{ */
 
+bool (*BLO_write_file_replace_check)(const char *filepath, ReportList *reports) = nullptr;
+
 bool BLO_write_file(Main *mainvar,
                     const char *filepath,
                     const int write_flags,
                     const BlendFileWriteParams *params,
                     ReportList *reports)
 {
+  /* Before anything is written, see #BLO_write_file_replace_check. */
+  if (BLO_write_file_replace_check && !BLO_write_file_replace_check(filepath, reports)) {
+    return false;
+  }
   RawWriteWrap raw_wrap;
 
   if (write_flags & G_FILE_COMPRESS) {

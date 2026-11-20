@@ -52,6 +52,14 @@ struct BlendFileWriteParams {
 };
 
 /**
+ * Asked by #BLO_write_file before it writes `filepath`, when set: false refuses the write, with
+ * the reason in `reports`. The iPad's kept copies set it (ROUND7 R7-22, see
+ * `wm_apple_ios_keep_before_replacing`): a file from an older Blender release is copied before it
+ * is replaced. Unset elsewhere.
+ */
+extern bool (*BLO_write_file_replace_check)(const char *filepath, ReportList *reports);
+
+/**
  * \return Success.
  */
 extern bool BLO_write_file(Main *mainvar,

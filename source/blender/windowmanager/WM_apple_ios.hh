@@ -126,6 +126,9 @@ void WM_apple_ios_document_set_aside(bContext *C, const char *why);
 /** Write what Blender has loaded to `filepath` as a copy, for Save a Copy: the document and its
  * auto-save are left as they are. */
 bool WM_apple_ios_document_copy_write(bContext *C, const char *filepath, std::string &r_error);
+/** The person chose to save without a kept copy after being told why none could be kept
+ * (ROUND7 R7-22): the document's next write goes through the gate once without one. */
+void WM_apple_ios_document_keep_waive();
 /**
  * The front door (ROUND5 9D, decision 61): a file command run in a document window, from a key, a
  * menu, Search or a button, in either interface, takes the document's route instead of loading or

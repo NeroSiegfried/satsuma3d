@@ -2228,6 +2228,10 @@ void wm_apple_ios_document_check_step(NSString *step, void (^done)(NSString *ans
     else if ([rest isEqual:@"anyway"] || [rest isEqual:@"readonly"]) {
       [document answerHold:[rest isEqual:@"anyway"] ? 1 : 2 closing:NO];
     }
+    else if ([rest isEqual:@"continue"] || [rest isEqual:@"lastsaved"]) {
+      /* Recovered work's question (ROUND6 SAFE-5). */
+      [document answerRecovered:[rest isEqual:@"continue"]];
+    }
     say([NSString stringWithFormat:@"answer %@: %@", rest, document ? @"given" : @"no document"]);
   }
   else if ([verb isEqual:@"ended"]) {
@@ -2258,7 +2262,18 @@ void wm_apple_ios_document_check_step(NSString *step, void (^done)(NSString *ans
     wm_apple_ios_launcher_show_documents(nil);
     say(@"back to the documents");
   }
-  else if ([verb isEqual:@"marker"] || [verb isEqual:@"check"] || [verb isEqual:@"python"]) {
+  else if ([verb isEqual:@"discard"]) {
+    /* Close Without Saving, as its button in the failure alert (ROUND6 SAFE-1). */
+    UIViewController *top = wm_apple_ios_top_presenter();
+    if ([top isKindOfClass:UIAlertController.class]) {
+      [top dismissViewControllerAnimated:NO completion:nil];
+    }
+    [document closeWithoutSaving];
+    say(document ? @"discard: closed without saving" : @"discard: no document");
+  }
+  else if ([verb isEqual:@"marker"] || [verb isEqual:@"check"] || [verb isEqual:@"python"] ||
+           [verb isEqual:@"keepfail"])
+  {
     const std::string text = step.UTF8String;
     /* Owned until it is called: the lambda does not retain it. */
     void (^reply)(NSString *) = [finish copy];

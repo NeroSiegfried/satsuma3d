@@ -11,6 +11,8 @@
 
 #if defined(WITH_APPLE_CROSSPLATFORM) && APPLE_TARGET_IOS
 
+#  include <copyfile.h>
+#  include <cstdio>
 #  include <cstring>
 #  include <fcntl.h>
 #  include <os/proc.h>
@@ -94,6 +96,7 @@
 
 #  include "wm.hh"
 #  include "wm_apple_ios_document.hh"
+#  include "wm_apple_ios_keep.hh"
 #  include "wm_apple_ios_memory.hh"
 #  include "wm_files.hh"
 #  include "wm_window.hh"
@@ -238,6 +241,15 @@ static std::string autosave_source_path(const char *autosave)
   return std::string(autosave) + ".source";
 }
 
+/**
+ * Beside an auto-save, why its work is not in the document's file: no copy of the file could be
+ * kept before a newer Blender rewrote it (ROUND7 R7-22). The next open says so.
+ */
+static std::string autosave_not_kept_path(const char *autosave)
+{
+  return std::string(autosave) + ".notkept";
+}
+
 void wm_apple_ios_autosave_written(const char *blendfile_path, const char *autosave)
 {
   BLI_stat_t file_stat;
@@ -258,6 +270,7 @@ void wm_apple_ios_autosave_remove(const char *blendfile_path)
     BLI_delete(filepath, false, false);
   }
   BLI_delete(autosave_source_path(filepath).c_str(), false, false);
+  BLI_delete(autosave_not_kept_path(filepath).c_str(), false, false);
 }
 
 bool wm_apple_ios_autosave_set_aside(const char *blendfile_path, const char *why)
@@ -279,6 +292,7 @@ bool wm_apple_ios_autosave_set_aside(const char *blendfile_path, const char *why
                 std::string("_recovered_") + stamp + ".blend");
   const bool moved = BLI_rename_overwrite(autosave, aside.c_str()) == 0;
   BLI_delete(autosave_source_path(autosave).c_str(), false, false);
+  BLI_delete(autosave_not_kept_path(autosave).c_str(), false, false);
   WM_native_ui_session_log(
       "document",
       fmt::format("auto-save {} ({}): {}", moved ? "set aside" : "could not be set aside", why,
@@ -368,6 +382,7 @@ static void wm_autosave_prune()
     {
       BLI_delete(entries[i].path, false, false);
       BLI_delete(autosave_source_path(entries[i].path).c_str(), false, false);
+      BLI_delete(autosave_not_kept_path(entries[i].path).c_str(), false, false);
       WM_native_ui_session_log("document",
                                fmt::format("auto-save older than 30 days removed: {}",
                                            entries[i].relname)
@@ -445,8 +460,12 @@ static void wm_temp_prune()
   }
 }
 
+static bool keep_replace_check(const char *filepath, ReportList *reports);
+
 void WM_apple_ios_autosave_ensure()
 {
+  /* Every write of a file passes the kept copies' gate (ROUND7 R7-22). */
+  BLO_write_file_replace_check = keep_replace_check;
   wm_temp_prune();
   /* iOS ends apps without warning, so auto-save is always on. */
   U.flag |= USER_AUTOSAVE;
@@ -581,6 +600,10 @@ static bool wm_document_operator(bContext *C,
   return status & OPERATOR_FINISHED;
 }
 
+/** What the open document loaded and its file, see #WM_apple_ios_document_is_loaded. */
+static uint64_t document_read = UINT64_MAX;
+static std::string document_path;
+
 /**
  * The Blender version that wrote the file at \a filepath, from its header (compressed or not),
  * or 0. For a document that continued from its auto-save, which this Blender wrote: the file's
@@ -603,6 +626,361 @@ static int blend_file_version(const char *filepath)
   }
   return 0;
 }
+
+/* -------------------------------------------------------------------- */
+/** \name Kept copies (ROUND7 R7-22)
+ *
+ * A document last written by an older Blender release is never rewritten by this app unless a
+ * copy of it as it was is kept first, in the app's folder that Files shows: `Kept copies/<name>
+ * (Blender 5.1).blend`, checked byte for byte. One gate, #wm_apple_ios_keep_before_replacing,
+ * which every write of a file passes: Blender's writer asks it (#BLO_write_file_replace_check),
+ * and the document's own write asks it for the document's file, which iOS replaces with what
+ * Blender wrote beside it (#WM_apple_ios_document_write). What is older is decided in one place,
+ * #wm::apple_ios::keep_decide. `tests/python/bl_native_kept_copies.py` sweeps the writers.
+ *
+ * Two documents of the same name from different folders are told apart by a record beside the
+ * copies (`Kept copies/.kept`: the document's key, the release, the copy's name); the second gets
+ * the next free name, `<name> (Blender 5.1) 2.blend`. No pruning of the app's stores reaches the
+ * folder: it is the person's, in Documents.
+ * \{ */
+
+/** The kept copies' folder, `Documents/Kept copies` in the app's folder; empty without a home. */
+static std::string keep_folder()
+{
+  const char *home = BLI_getenv("HOME");
+  return home ? std::string(home) + "/Documents/Kept copies" : std::string();
+}
+
+/** The app folder's own name, which changes with each install, see #keep_document_key. */
+static std::string keep_container()
+{
+  const char *home = BLI_getenv("HOME");
+  return home ? std::string(BLI_path_basename(home)) : std::string();
+}
+
+/** Whether \a path is in the app's own stores (`Library`, `tmp`): auto-saves, preferences,
+ * Blender's session files. Never a person's document, unless it is the open document (a check's
+ * scratch copy lives in `tmp`). */
+static bool keep_app_store(const char *path)
+{
+  const std::string container = keep_container();
+  if (container.empty()) {
+    return false;
+  }
+  const StringRef text(path);
+  return text.find("/" + container + "/Library/") != StringRef::not_found ||
+         text.find("/" + container + "/tmp/") != StringRef::not_found;
+}
+
+/** Byte for byte. */
+static bool keep_files_equal(const char *a, const char *b)
+{
+  if (BLI_file_size(a) != BLI_file_size(b)) {
+    return false;
+  }
+  FILE *fa = BLI_fopen(a, "rb");
+  FILE *fb = fa ? BLI_fopen(b, "rb") : nullptr;
+  bool equal = fa && fb;
+  std::vector<char> ba(1 << 20), bb(1 << 20);
+  while (equal) {
+    const size_t na = fread(ba.data(), 1, ba.size(), fa);
+    const size_t nb = fread(bb.data(), 1, bb.size(), fb);
+    if (na != nb || memcmp(ba.data(), bb.data(), na) != 0 || ferror(fa) || ferror(fb)) {
+      equal = false;
+    }
+    if (na == 0) {
+      break;
+    }
+  }
+  if (fa) {
+    fclose(fa);
+  }
+  if (fb) {
+    fclose(fb);
+  }
+  return equal;
+}
+
+/** Byte for byte a template the app ships: a new document never written since. */
+static bool keep_shipped_template(const char *filepath)
+{
+  const std::optional<std::string> folder = BKE_appdir_folder_id(BLENDER_SYSTEM_DATAFILES,
+                                                                 "templates");
+  if (!folder) {
+    return false;
+  }
+  const size_t size = BLI_file_size(filepath);
+  direntry *entries = nullptr;
+  const uint count = BLI_filelist_dir_contents(folder->c_str(), &entries);
+  bool found = false;
+  for (uint i = 0; i < count && !found; i++) {
+    found = !S_ISDIR(entries[i].type) && StringRef(entries[i].relname).endswith(".blend") &&
+            size_t(entries[i].s.st_size) == size && keep_files_equal(entries[i].path, filepath);
+  }
+  BLI_filelist_free(entries, count);
+  return found;
+}
+
+struct KeepRecord {
+  unsigned int key = 0;
+  int version = 0;
+  std::string name;
+};
+
+static std::vector<KeepRecord> keep_records()
+{
+  std::vector<KeepRecord> records;
+  FILE *file = BLI_fopen((keep_folder() + "/.kept").c_str(), "r");
+  if (file == nullptr) {
+    return records;
+  }
+  char line[FILE_MAX + 64];
+  while (fgets(line, sizeof(line), file)) {
+    KeepRecord record;
+    int consumed = 0;
+    if (sscanf(line, "%x %d %n", &record.key, &record.version, &consumed) == 2 && consumed > 0) {
+      record.name = StringRef(line + consumed).trim();
+      if (!record.name.empty()) {
+        records.push_back(record);
+      }
+    }
+  }
+  fclose(file);
+  return records;
+}
+
+/** For the check launches' failure step only: the next copies fail as if they could not be made. */
+static bool keep_fail_for_check = false;
+/** Written once without a copy, as the person chose after being told why none could be kept. */
+static std::string keep_waived;
+
+struct KeepState {
+  wm::apple_ios::KeepAction action = wm::apple_ios::KeepAction::Write;
+  int file_version = 0;
+  /** The copy's name in `Kept copies`: the one kept already, or the one a copy gets. */
+  std::string copy_name;
+};
+
+static KeepState keep_state(const char *filepath)
+{
+  using namespace wm::apple_ios;
+  KeepState state;
+  KeepFacts facts;
+  facts.app_version = BLENDER_VERSION;
+  facts.file_version = state.file_version = blend_file_version(filepath);
+  if (!keep_release_older(facts.file_version, facts.app_version)) {
+    return state;
+  }
+  facts.shipped_template = keep_shipped_template(filepath);
+  const std::string folder = keep_folder();
+  const unsigned int key = keep_document_key(filepath, keep_container());
+  for (const KeepRecord &record : keep_records()) {
+    if (record.key == key && record.version == facts.file_version &&
+        keep_files_equal((folder + "/" + record.name).c_str(), filepath))
+    {
+      facts.kept_same = true;
+      state.copy_name = record.name;
+      break;
+    }
+  }
+  state.action = keep_decide(facts);
+  if (state.action == KeepAction::Copy) {
+    char stem[FILE_MAX];
+    STRNCPY(stem, BLI_path_basename(filepath));
+    BLI_path_extension_strip(stem);
+    for (int number = 1; number < 1000; number++) {
+      state.copy_name = keep_copy_name(stem, facts.file_version, number);
+      if (!BLI_exists((folder + "/" + state.copy_name).c_str())) {
+        break;
+      }
+    }
+  }
+  return state;
+}
+
+/** Copy \a filepath into `Kept copies` as \a name, check it byte for byte, record it. */
+static bool keep_copy(const char *filepath, const KeepState &state, std::string &r_reason)
+{
+  const std::string folder = keep_folder();
+  if (folder.empty() || !BLI_dir_create_recursive(folder.c_str())) {
+    r_reason = "its folder Kept copies could not be made";
+    return false;
+  }
+  if (keep_fail_for_check) {
+    r_reason = "a check made it fail on purpose";
+    return false;
+  }
+  const double free_space = BLI_dir_free_space(folder.c_str());
+  const double needed = double(BLI_file_size(filepath)) + 32.0 * 1024 * 1024;
+  if (free_space >= 0.0 && free_space < needed) {
+    r_reason = fmt::format("there is not room for it ({} MB needed, {} MB free)",
+                           int64_t(needed / (1024 * 1024)),
+                           int64_t(free_space / (1024 * 1024)));
+    return false;
+  }
+  const std::string target = folder + "/" + state.copy_name;
+  const std::string partial = folder + "/." + state.copy_name + ".partial";
+  BLI_delete(partial.c_str(), false, false);
+  /* A clone where the volume allows, which costs no room until the document changes. */
+  if (copyfile(filepath, partial.c_str(), nullptr, COPYFILE_CLONE) != 0) {
+    r_reason = fmt::format("the file could not be read or copied ({})", strerror(errno));
+    BLI_delete(partial.c_str(), false, false);
+    return false;
+  }
+  if (!keep_files_equal(filepath, partial.c_str())) {
+    r_reason = "the copy did not read back the same, byte for byte";
+    BLI_delete(partial.c_str(), false, false);
+    return false;
+  }
+  /* The first copy is never overwritten: the name was free, and stays the copy's. */
+  if (BLI_exists(target.c_str()) || BLI_rename(partial.c_str(), target.c_str()) != 0) {
+    r_reason = "the copy could not be put in place";
+    BLI_delete(partial.c_str(), false, false);
+    return false;
+  }
+  FILE *record = BLI_fopen((folder + "/.kept").c_str(), "a");
+  const bool recorded = record &&
+                        fprintf(record,
+                                "%08x %d %s\n",
+                                wm::apple_ios::keep_document_key(filepath, keep_container()),
+                                state.file_version,
+                                state.copy_name.c_str()) > 0;
+  if (record) {
+    fclose(record);
+  }
+  WM_native_ui_session_log(
+      "document",
+      fmt::format("kept copy made: Kept copies/{} ({} bytes, the same bytes as {} last saved by "
+                  "Blender {}){}",
+                  state.copy_name,
+                  int64_t(BLI_file_size(target.c_str())),
+                  BLI_path_basename(filepath),
+                  wm::apple_ios::keep_release_name(state.file_version),
+                  recorded ? "" : "; its record could not be written")
+          .c_str());
+  return true;
+}
+
+bool wm_apple_ios_keep_before_replacing(const char *filepath, std::string &r_reason)
+{
+  using namespace wm::apple_ios;
+  r_reason.clear();
+  if (filepath == nullptr || filepath[0] == '\0' || !BLI_is_file(filepath)) {
+    return true;
+  }
+  if (keep_app_store(filepath) &&
+      (document_path.empty() || BLI_path_cmp(filepath, document_path.c_str()) != 0))
+  {
+    return true;
+  }
+  const KeepState state = keep_state(filepath);
+  switch (state.action) {
+    case KeepAction::Write:
+    case KeepAction::Shipped:
+      return true;
+    case KeepAction::Kept:
+      WM_native_ui_session_log("document",
+                               fmt::format("kept copy: Kept copies/{} holds {} as it was already",
+                                           state.copy_name,
+                                           BLI_path_basename(filepath))
+                                   .c_str());
+      return true;
+    case KeepAction::Copy:
+      break;
+  }
+  if (!keep_waived.empty() && BLI_path_cmp(keep_waived.c_str(), filepath) == 0) {
+    keep_waived.clear();
+    WM_native_ui_session_log("document",
+                             fmt::format("kept copy waived: {} written without one, as the "
+                                         "person chose",
+                                         BLI_path_basename(filepath))
+                                 .c_str());
+    return true;
+  }
+  std::string why;
+  if (keep_copy(filepath, state, why)) {
+    return true;
+  }
+  r_reason = fmt::format("No copy of “{}” as Blender {} last saved it could be kept: {}.",
+                         BLI_path_basename(filepath),
+                         keep_release_name(state.file_version),
+                         why);
+  WM_native_ui_session_log(
+      "document",
+      fmt::format("kept copy could not be made for {}: {}; the file is left as it was",
+                  BLI_path_basename(filepath),
+                  why)
+          .c_str());
+  return false;
+}
+
+/** #BLO_write_file_replace_check: the gate, for every write Blender makes. */
+static bool keep_replace_check(const char *filepath, ReportList *reports)
+{
+  std::string reason;
+  if (wm_apple_ios_keep_before_replacing(filepath, reason)) {
+    return true;
+  }
+  BKE_report(reports, RPT_ERROR, reason.c_str());
+  return false;
+}
+
+/** As the document opens: what to tell, and one line in the log. */
+static void keep_notice(const char *filepath, wmDocumentOpened &r_opened)
+{
+  using namespace wm::apple_ios;
+  const KeepState state = keep_state(filepath);
+  if (!ELEM(state.action, KeepAction::Copy, KeepAction::Kept)) {
+    return;
+  }
+  r_opened.older_release = keep_release_name(state.file_version);
+  r_opened.kept_copy = state.copy_name;
+  WM_native_ui_session_log(
+      "document",
+      fmt::format("last saved by Blender {}: saving here makes it a Blender {} document; a copy "
+                  "from before is kept{}: Kept copies/{}",
+                  r_opened.older_release,
+                  keep_release_name(BLENDER_VERSION),
+                  state.action == KeepAction::Kept ? " already" : " first",
+                  state.copy_name)
+          .c_str());
+}
+
+/**
+ * No copy could be kept, so the document's file is left as it was: the work goes into the
+ * auto-save the app keeps, and the next open says so, see #autosave_not_kept_path.
+ */
+static void keep_failed_autosave(bContext *C, const std::string &reason)
+{
+  wmWindowManager *wm = CTX_wm_manager(C);
+  Main *bmain = CTX_data_main(C);
+  const bool saved = wm && bmain && WM_autosave_write(wm, bmain, &wm->runtime->reports);
+  char autosave[FILE_MAX];
+  bool marked = false;
+  if (saved && wm_apple_ios_autosave_location(document_path.c_str(), autosave)) {
+    if (FILE *file = BLI_fopen(autosave_not_kept_path(autosave).c_str(), "w")) {
+      marked = fprintf(file, "%s\n", reason.c_str()) > 0;
+      fclose(file);
+    }
+  }
+  WM_native_ui_session_log(
+      "document",
+      fmt::format("{} not written: {}",
+                  BLI_path_basename(document_path.c_str()),
+                  saved ? (marked ? "the changes are in the auto-save" :
+                                    "the changes are in the auto-save, its note could not be "
+                                    "written") :
+                          "and the auto-save could not be written either")
+          .c_str());
+}
+
+void WM_apple_ios_document_keep_waive()
+{
+  keep_waived = document_path;
+  WM_native_ui_session_log("document", "kept copy: the next write goes without one, as asked");
+}
+
+/** \} */
 
 /**
  * Why the open document must not be written before the person answers (ROUND6 SAFE-2, decision
@@ -674,8 +1052,6 @@ int WM_apple_ios_document_pack_brought_in(bContext *C);
 /** Files beside the document that cannot be read, see below (ROUND6 FILES-3). */
 std::vector<std::string> WM_apple_ios_document_unreadable(Main *bmain, std::string &r_folder);
 
-static uint64_t document_read = UINT64_MAX;
-static std::string document_path;
 /** The next open of the document runs its scripts: Allow Execution's reload (ROUND6 SAFE-3). */
 static bool document_open_with_scripts = false;
 
@@ -801,6 +1177,30 @@ bool WM_apple_ios_document_open(bContext *C,
      * #WM_apple_ios_document_is_loaded. */
     document_path = BKE_main_blendfile_path(CTX_data_main(C));
     document_hold(CTX_data_main(C), filepath, r_opened);
+    /* Last saved by an older release: told, not asked (ROUND7 R7-22). */
+    if (!template_document && r_opened.hold_title.empty()) {
+      keep_notice(filepath, r_opened);
+    }
+    /* Work left in the auto-save because no copy could be kept: said again. */
+    if (r_opened.recovered) {
+      char autosave[FILE_MAX];
+      if (wm_apple_ios_autosave_location(filepath, autosave)) {
+        if (FILE *file = BLI_fopen(autosave_not_kept_path(autosave).c_str(), "r")) {
+          char reason[1024] = "";
+          if (fgets(reason, sizeof(reason), file)) {
+            r_opened.keep_failed = StringRef(reason).trim();
+          }
+          fclose(file);
+        }
+      }
+      if (!r_opened.keep_failed.empty()) {
+        WM_native_ui_session_log(
+            "document",
+            fmt::format("open: the last changes are in the auto-save, not the file: {}",
+                        r_opened.keep_failed)
+                .c_str());
+      }
+    }
     /* What it refers to beside itself that cannot be read (ROUND6 FILES-3). */
     r_opened.unreadable = WM_apple_ios_document_unreadable(CTX_data_main(C),
                                                            r_opened.unreadable_folder);
@@ -1195,6 +1595,13 @@ wmDocumentWrite WM_apple_ios_document_write(bContext *C,
       }
     }
   }
+  /* The file iOS replaces with what is written here is the document's own: it passes the kept
+   * copies' gate first (ROUND7 R7-22). Without a copy nothing is written, the work goes into the
+   * auto-save. */
+  if (!wm_apple_ios_keep_before_replacing(document_path.c_str(), r_error)) {
+    keep_failed_autosave(C, r_error);
+    return wmDocumentWrite::NotKept;
+  }
   /* A copy for iOS to move into place: paths stay relative to the document, and the file being
    * replaced keeps no `.blend1` backup, iOS keeps versions of documents itself. */
   if (!wm_document_write(C, filepath, preview, r_error)) {
@@ -1296,6 +1703,12 @@ std::string WM_apple_ios_document_check_step(bContext *C, const std::string &ste
                            !asked ? "unknown" : present ? "present" : "missing",
                            loaded[0] ? loaded : "an unsaved file",
                            WM_apple_ios_document_is_loaded() ? "is" : "is not");
+    }
+    else if (step == "keepfail on" || step == "keepfail off") {
+      /* R7-22's failure, for a check launch only: copies fail as if none could be made. */
+      keep_fail_for_check = step == "keepfail on";
+      answer = fmt::format("kept copies {} for this check",
+                           keep_fail_for_check ? "fail" : "work again");
     }
     else if (StringRef(step).startswith("python ")) {
       const std::string code = step.substr(7);

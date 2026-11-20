@@ -32,6 +32,7 @@ wmDocumentWrite WM_apple_ios_document_write(
 bool WM_apple_ios_document_is_loaded();
 void WM_apple_ios_document_set_aside(bContext *C, const char *why);
 bool WM_apple_ios_document_copy_write(bContext *C, const char *filepath, std::string &r_error);
+void WM_apple_ios_document_keep_waive();
 std::string WM_apple_ios_document_template_write(bContext *C,
                                                  const char *filepath,
                                                  const char *preview,
@@ -218,6 +219,18 @@ static WMIOSFolderGrant *folder_grant_shown = nil;
   NSString *_unreadableFolder;
   /** Tries left to say so while another question is on screen. */
   int _neighboursTries;
+  /**
+   * Last saved by an older Blender release (ROUND7 R7-22): that release ("5.1") and its kept
+   * copy's name in `Kept copies`. Told in the header, not asked; nil otherwise.
+   */
+  NSString *_olderRelease;
+  NSString *_keptCopy;
+  /** The open continued from work left in the auto-save because no copy could be kept: why. */
+  NSString *_keepFailed;
+  /** The last write was not made because no copy could be kept: why, for the header's tap. */
+  NSString *_failureKeep;
+  /** The problem alert being made offers Save Without a Copy. */
+  BOOL _keepWaivable;
 }
 
 - (void)dealloc
@@ -232,6 +245,10 @@ static WMIOSFolderGrant *folder_grant_shown = nil;
   [_recoveredTime release];
   [_recoveryAlert release];
   [_unreadableFolder release];
+  [_olderRelease release];
+  [_keptCopy release];
+  [_keepFailed release];
+  [_failureKeep release];
   [super dealloc];
 }
 
@@ -272,7 +289,38 @@ static WMIOSFolderGrant *folder_grant_shown = nil;
   if (_busy) {
     return @"Not saved yet";
   }
+  /* Told where "Saved by a newer Blender" is (ROUND7 R7-22), in the same words' style. */
+  if (_olderRelease.length) {
+    return [NSString stringWithFormat:@"Last saved by Blender %@: a copy is kept", _olderRelease];
+  }
   return nil;
+}
+
+/** What the header's older-release line says when tapped, in plain words (ROUND7 R7-22). */
+- (NSString *)olderReason
+{
+  return [NSString stringWithFormat:@"Saving it here makes it a Blender %d.%d document, which "
+                                    @"Blender %@ reads as written by a newer Blender. A copy of "
+                                    @"it from before is kept first, in Files: On My iPad › %@ › "
+                                    @"Kept copies › “%@”.",
+                                    BLENDER_VERSION / 100,
+                                    BLENDER_VERSION % 100,
+                                    _olderRelease,
+                                    wm_apple_ios_app_name(),
+                                    _keptCopy];
+}
+
+- (void)presentOlder
+{
+  UIAlertController *alert = [UIAlertController
+      alertControllerWithTitle:[NSString stringWithFormat:@"“%@” was last saved by Blender %@",
+                                                          self.name,
+                                                          _olderRelease]
+                       message:[self olderReason]
+                preferredStyle:UIAlertControllerStyleAlert];
+  [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+  WM_native_ui_log("document", "older release: said again");
+  [wm_apple_ios_top_presenter() presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)statusTapped
@@ -284,11 +332,19 @@ static WMIOSFolderGrant *folder_grant_shown = nil;
     [_failureShown release];
     _failureShown = nil;
     _explicitSave = YES;
-    [self saveFailed:[[_failure retain] autorelease]];
+    if (_failureKeep) {
+      [self keepFailed:[[_failureKeep retain] autorelease]];
+    }
+    else {
+      [self saveFailed:[[_failure retain] autorelease]];
+    }
     _explicitSave = NO;
   }
   else if (_busy) {
     [self saveNow];
+  }
+  else if (_olderRelease.length) {
+    [self presentOlder];
   }
 }
 
@@ -328,6 +384,8 @@ static WMIOSFolderGrant *folder_grant_shown = nil;
   _failure = nil;
   [_failureShown release];
   _failureShown = nil;
+  [_failureKeep release];
+  _failureKeep = nil;
   _busy = NO;
   _failures = 0;
 }
@@ -343,6 +401,9 @@ static WMIOSFolderGrant *folder_grant_shown = nil;
   }
   else if ([outcome isEqual:@"failed"]) {
     [self saveFailed:reason];
+  }
+  else if ([outcome isEqual:@"notkept"]) {
+    [self keepFailed:reason];
   }
   /* Refused: its own alert, see #writeRefused. Deferred: saving along the way waits for the
    * stroke to end, as Blender's auto-save does; not a failure. */
@@ -393,6 +454,34 @@ static WMIOSFolderGrant *folder_grant_shown = nil;
               tryAgain:YES];
 }
 
+/**
+ * No copy of the older release's file could be kept, so nothing was written (ROUND7 R7-22): said
+ * as a failure is, with why; the person may save without a copy, save a copy elsewhere, or wait.
+ * The work is in the auto-save, which the next open offers back.
+ */
+- (void)keepFailed:(NSString *)reason
+{
+  NSString *why = reason.length ? reason : @"No copy of the file could be kept.";
+  NSString *text = [why stringByAppendingString:@" So it was not written; the changes are kept in "
+                                                @"the auto-save."];
+  [_failure release];
+  _failure = [text copy];
+  [_failureKeep release];
+  _failureKeep = [why copy];
+  _busy = NO;
+  WM_native_ui_log("document", [@"save not made: " stringByAppendingString:why].UTF8String);
+  if (!_explicitSave && [_failureShown isEqual:text]) {
+    return;
+  }
+  [_failureShown release];
+  _failureShown = [text copy];
+  _keepWaivable = YES;
+  [self presentProblem:[NSString stringWithFormat:@"“%@” was not saved", self.name]
+               message:text
+              tryAgain:NO];
+  _keepWaivable = NO;
+}
+
 - (void)saveBusy
 {
   _busy = YES;
@@ -428,6 +517,25 @@ static WMIOSFolderGrant *folder_grant_shown = nil;
                                             _closeRequested = NO;
                                             wm_apple_ios_document_save_as(nil);
                                           }]];
+  if (_keepWaivable) {
+    [alert addAction:[UIAlertAction actionWithTitle:@"Save Without a Copy"
+                                              style:UIAlertActionStyleDestructive
+                                            handler:^(UIAlertAction *) {
+                                              WM_native_ui_log("document",
+                                                               "save without a kept copy, as asked");
+                                              GHOST_ios_engine_perform([](blender::bContext *C) {
+                                                if (C) {
+                                                  blender::WM_apple_ios_document_keep_waive();
+                                                }
+                                              });
+                                              if (closing) {
+                                                wm_apple_ios_launcher_show_documents(nil);
+                                              }
+                                              else {
+                                                [self saveNow];
+                                              }
+                                            }]];
+  }
   if (try_again) {
     [alert addAction:[UIAlertAction actionWithTitle:@"Try Again"
                                               style:UIAlertActionStyleDefault
@@ -490,38 +598,52 @@ static WMIOSFolderGrant *folder_grant_shown = nil;
                          NSDateFormatterNoStyle :
                          NSDateFormatterMediumStyle;
   NSString *when = _recoveredTime ? [format stringFromDate:_recoveredTime] : @"the last session";
+  NSString *message = [NSString stringWithFormat:@"It was not yet saved in “%@” when the app "
+                                                 @"last closed.",
+                                                 self.name];
+  /* Left there because no copy of the older release's file could be kept (ROUND7 R7-22). */
+  if (_keepFailed.length) {
+    message = [message stringByAppendingFormat:@" %@ So the file was left as it was.", _keepFailed];
+  }
   UIAlertController *alert = [UIAlertController
       alertControllerWithTitle:[NSString stringWithFormat:@"Work from %@ was recovered", when]
-                       message:[NSString stringWithFormat:@"It was not yet saved in “%@” when the "
-                                                          @"app last closed.",
-                                                          self.name]
+                       message:message
                 preferredStyle:UIAlertControllerStyleAlert];
-  UIAlertAction *keep = [UIAlertAction
-      actionWithTitle:@"Continue from It"
-                style:UIAlertActionStyleDefault
-              handler:^(UIAlertAction *) {
-                WM_native_ui_log("document", "recovered work: continued from it");
-                _recoveryPending = NO;
-                [self updateChangeCount:UIDocumentChangeDone];
-                [self saveAlongTheWay];
-                if (self.held && !_holdAsked) {
-                  [self presentHold:NO];
-                }
-              }];
+  UIAlertAction *keep = [UIAlertAction actionWithTitle:@"Continue from It"
+                                                 style:UIAlertActionStyleDefault
+                                               handler:^(UIAlertAction *) {
+                                                 [self answerRecovered:YES];
+                                               }];
   [alert addAction:keep];
   [alert addAction:[UIAlertAction actionWithTitle:@"Open as Last Saved"
                                             style:UIAlertActionStyleDefault
                                           handler:^(UIAlertAction *) {
-                                            WM_native_ui_log("document",
-                                                             "recovered work: opened as last saved");
-                                            _recoveryPending = NO;
-                                            [self openAsLastSaved:"declined at open"];
+                                            [self answerRecovered:NO];
                                           }]];
   alert.preferredAction = keep;
   [_recoveryAlert release];
   _recoveryAlert = [alert retain];
   WM_native_ui_log("document", [@"recovered work said: " stringByAppendingString:alert.title].UTF8String);
   [wm_apple_ios_top_presenter() presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)answerRecovered:(BOOL)keep
+{
+  if (!_recoveryPending) {
+    return;
+  }
+  _recoveryPending = NO;
+  if (keep) {
+    WM_native_ui_log("document", "recovered work: continued from it");
+    [self updateChangeCount:UIDocumentChangeDone];
+    [self saveAlongTheWay];
+    if (self.held && !_holdAsked) {
+      [self presentHold:NO];
+    }
+    return;
+  }
+  WM_native_ui_log("document", "recovered work: opened as last saved");
+  [self openAsLastSaved:"declined at open"];
 }
 
 - (void)openAsLastSaved:(const char *)why
@@ -802,6 +924,16 @@ static WMIOSFolderGrant *folder_grant_shown = nil;
   [_holdReason release];
   _holdReason = [reason copy];
   _holdCopyOnly = opened.hold_copy_only;
+  [_olderRelease release];
+  _olderRelease = opened.older_release.empty() ?
+                      nil :
+                      [[NSString alloc] initWithUTF8String:opened.older_release.c_str()];
+  [_keptCopy release];
+  _keptCopy = [[NSString alloc] initWithUTF8String:opened.kept_copy.c_str()];
+  [_keepFailed release];
+  _keepFailed = opened.keep_failed.empty() ?
+                    nil :
+                    [[NSString alloc] initWithUTF8String:opened.keep_failed.c_str()];
 }
 
 /** \} */
@@ -1076,6 +1208,11 @@ static const CFTimeInterval document_save_interval = 60.0;
   else if (result->outcome == blender::wmDocumentWrite::Deferred) {
     outcome = @"deferred";
     reason = @"Not saved while an operation runs.";
+  }
+  else if (result->outcome == blender::wmDocumentWrite::NotKept) {
+    /* No copy of the older release's file could be kept (ROUND7 R7-22): not written. */
+    outcome = @"notkept";
+    reason = [NSString stringWithUTF8String:result->error.c_str()] ?: @"";
   }
   else {
     reason = [NSString stringWithUTF8String:result->error.c_str()] ?: @"";

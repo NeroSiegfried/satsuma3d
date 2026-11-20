@@ -60,6 +60,11 @@ enum class wmDocumentWrite : int8_t {
   Deferred,
   /** Blender could not write the file; its reason comes with it. */
   Failed,
+  /**
+   * Nothing was written: the file was last saved by an older Blender release and no copy of it
+   * could be kept first (ROUND7 R7-22). The reason comes with it; the work is in the auto-save.
+   */
+  NotKept,
 };
 
 /** What opening a document found (ROUND6 SAFE-2). */
@@ -86,6 +91,15 @@ struct wmDocumentOpened {
    */
   std::vector<std::string> unreadable;
   std::string unreadable_folder;
+  /**
+   * Last saved by an older Blender release (ROUND7 R7-22): that release ("5.1"), and the name of
+   * its copy in `Kept copies`, kept before the first write. Empty otherwise.
+   */
+  std::string older_release;
+  std::string kept_copy;
+  /** It continued from its auto-save, which holds work not written to the file because no copy
+   * could be kept: why. */
+  std::string keep_failed;
 };
 
 }  // namespace blender

@@ -56,6 +56,14 @@ bool wm_apple_ios_autosave_set_aside(const char *blendfile_path, const char *why
  */
 bool wm_apple_ios_autosave_newer(const char *filepath, char r_autosave[FILE_MAX]);
 
+/**
+ * The kept copies' gate (ROUND7 R7-22): before a file is replaced, when it was last written by an
+ * older Blender release, a copy of it as it is is kept in `Kept copies` and checked byte for byte.
+ * False when none could be kept: nothing may be written over it, `r_reason` says why. Every write
+ * passes it, see #BLO_write_file_replace_check and #WM_apple_ios_document_write.
+ */
+bool wm_apple_ios_keep_before_replacing(const char *filepath, std::string &r_reason);
+
 /** #wm_file_write through iOS file coordination, which may change `filepath`. */
 bool wm_apple_ios_file_write(bContext *C,
                              char *filepath,

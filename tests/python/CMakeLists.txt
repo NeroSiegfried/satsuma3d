@@ -316,6 +316,11 @@ add_blender_test(
 )
 
 add_blender_test(
+  script_native_kept_copies
+  --python ${CMAKE_CURRENT_LIST_DIR}/bl_native_kept_copies.py
+)
+
+add_blender_test(
   script_native_shell_sources
   --python ${CMAKE_CURRENT_LIST_DIR}/bl_native_shell_sources.py
 )

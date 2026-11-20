@@ -52,6 +52,11 @@
 /** Revert, as File › Revert asks for it: Blender's question first, then the work set aside as
  * Recovered Work and the file read again (ROUND6 SAFE-5). */
 - (void)revertAsked;
+/** Close Without Saving, as its button: Blender's auto-save keeps the work. */
+- (void)closeWithoutSaving;
+/** The recovered-work question's answers, as its buttons give them: Continue from It, or Open as
+ * Last Saved (ROUND6 SAFE-5). */
+- (void)answerRecovered:(BOOL)keep;
 @end
 
 /**
