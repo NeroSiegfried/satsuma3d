@@ -17,6 +17,7 @@
 
 #include "BLI_listbase.hh"
 #include "BLI_string.hh"
+#include "BLI_threads.hh"
 
 #include "../generic/py_capi_rna.hh"
 #include "../generic/py_capi_utils.hh"
@@ -83,6 +84,14 @@ static const char *opname_as_py(const char *opname, char opname_buf[OP_MAX_TYPEN
  */
 static void bpy_op_view_layer_update(bContext *C)
 {
+  /* A job holding the interface lock may be evaluating the same depsgraph in its own thread.
+   * Follow #wm_event_do_depsgraph and leave the update to the main loop once the job ends.
+   * Handlers running in a render thread under a locked interface still update here,
+   * since the main thread does not evaluate the depsgraph while the interface is locked. */
+  if (CTX_wm_manager(C) && CTX_wm_interface_locked(C) && BLI_thread_is_main()) {
+    return;
+  }
+
   Main *bmain = CTX_data_main(C);
   ViewLayer *view_layer = CTX_data_view_layer(C);
 
