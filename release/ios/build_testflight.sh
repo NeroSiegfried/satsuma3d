@@ -147,10 +147,13 @@ main() {
   local team_args=()
   [ -n "$TEAM_ID" ] && team_args=(-DCMAKE_XCODE_ATTRIBUTE_DEVELOPMENT_TEAM="$TEAM_ID")
   # CMAKE_SYSTEM_NAME=iOS: a new folder does not configure without it under 5.3's CMake files
-  # (ROUND7 U1 B2; the README's one command names it too).
+  # (ROUND7 U1 B2; the README's one command names it too). With it, CMake's iOS platform files
+  # leave the install prefix at /usr/local instead of Blender's `bin/${BUILD_TYPE}`, and the
+  # `install` target fails: the prefix is named (ROUND7 U3).
   cmake -S "$checkout" -B "$BUILD_DIR" -G Xcode \
     -UIOS_APP_ICON -UIOS_APP_ICON_NAME \
     -DCMAKE_SYSTEM_NAME=iOS \
+    -DCMAKE_INSTALL_PREFIX="$BUILD_DIR/bin/\${BUILD_TYPE}" \
     -DWITH_APPLE_CROSSPLATFORM=ON -DAPPLE_TARGET_DEVICE=ios \
     -DIOS_MIN_DEPLOYMENT_TARGET="$MINIMUM_OS" \
     -DLIBDIR="$LIBDIR" \
@@ -173,7 +176,10 @@ main() {
   step build
   if ! xcodebuild -project "$BUILD_DIR/Blender.xcodeproj" -target install -configuration Release \
        -parallelizeTargets CODE_SIGNING_ALLOWED=NO > "$logs/build.log" 2>&1; then
-    grep " error:" "$logs/build.log" | sort -u | head -20
+    # `|| true`: with no compiler error (a failed script phase) grep finds nothing, and pipefail
+    # would end the script there without a word (ROUND7 U3).
+    { grep " error:" "$logs/build.log" | sort -u | head -20; } || true
+    grep -A3 "^The following build commands failed:" "$logs/build.log" || true
     fail_log build
   fi
   local product="$BUILD_DIR/bin/Release/Blender.app"
