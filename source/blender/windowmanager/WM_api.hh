@@ -286,6 +286,12 @@ wmWindow *WM_window_find_under_cursor(wmWindow *win,
  * \note This should typically be avoided, only use when the context is not available.
  */
 wmWindow *WM_window_find_by_area(wmWindowManager *wm, const ScrArea *area);
+/**
+ * Knowing the region, return the window whose active screen shows it, and its area.
+ * Returns null when no window shows the region.
+ * \note This should typically be avoided, only use when the context is not available.
+ */
+wmWindow *WM_window_find_by_region(wmWindowManager *wm, const ARegion *region, ScrArea **r_area);
 
 /**
  * Return the color of the pixel at the current mouse cursor position on the desktop, whether in a

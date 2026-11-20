@@ -1257,18 +1257,17 @@ void WM_toolsystem_do_msg_notify_tag_refresh(bContext *C,
                                              wmMsgSubscribeKey * /*msg_key*/,
                                              wmMsgSubscribeValue *msg_val)
 {
-  ScrArea *area = static_cast<ScrArea *>(msg_val->user_data);
-  Main *bmain = CTX_data_main(C);
-  wmWindow *win = bmain->wm.first()->windows.first();
-  if (win->next != nullptr) {
-    do {
-      bScreen *screen = WM_window_get_active_screen(win);
-      if (BLI_findindex(&screen->areabase, area) != -1) {
-        break;
-      }
-    } while ((win = win->next));
+  /* Find the area from the region that owns the subscription. The area stored in `user_data`
+   * can be out of date: #ED_screen_state_toggle moves regions to another area and then frees the
+   * old area or hides its screen. The region subscribes again when it draws. */
+  ScrArea *area;
+  wmWindow *win = WM_window_find_by_region(
+      CTX_wm_manager(C), static_cast<const ARegion *>(msg_val->owner), &area);
+  if (win == nullptr) {
+    return;
   }
 
+  Main *bmain = CTX_data_main(C);
   WorkSpace *workspace = WM_window_get_active_workspace(win);
   const Scene *scene = WM_window_get_active_scene(win);
   ViewLayer *view_layer = WM_window_get_active_view_layer(win);

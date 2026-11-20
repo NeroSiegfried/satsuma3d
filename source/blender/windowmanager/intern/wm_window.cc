@@ -3053,6 +3053,21 @@ wmWindow *WM_window_find_by_area(wmWindowManager *wm, const ScrArea *area)
   return nullptr;
 }
 
+wmWindow *WM_window_find_by_region(wmWindowManager *wm, const ARegion *region, ScrArea **r_area)
+{
+  for (wmWindow &win : wm->windows) {
+    bScreen *screen = WM_window_get_active_screen(&win);
+    for (ScrArea &area : screen->areabase) {
+      if (BLI_findindex(&area.regionbase, region) != -1) {
+        *r_area = &area;
+        return &win;
+      }
+    }
+  }
+  *r_area = nullptr;
+  return nullptr;
+}
+
 /** \} */
 
 /* -------------------------------------------------------------------- */

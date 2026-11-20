@@ -236,6 +236,7 @@ bool ED_region_snap_size_apply(ARegion *region, int snap_flag);
 void ED_region_do_msg_notify_tag_redraw(bContext *C,
                                         wmMsgSubscribeKey *msg_key,
                                         wmMsgSubscribeValue *msg_val);
+/** Refresh the area of the region that owns the subscription (`msg_val->owner`). */
 void ED_area_do_msg_notify_tag_refresh(bContext *C,
                                        wmMsgSubscribeKey *msg_key,
                                        wmMsgSubscribeValue *msg_val);

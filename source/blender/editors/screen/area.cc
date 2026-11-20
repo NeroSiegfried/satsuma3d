@@ -420,12 +420,18 @@ void ED_region_do_msg_notify_tag_redraw(
 
 void ED_area_do_msg_notify_tag_refresh(
     /* Follow wmMsgNotifyFn spec */
-    bContext * /*C*/,
+    bContext *C,
     wmMsgSubscribeKey * /*msg_key*/,
     wmMsgSubscribeValue *msg_val)
 {
-  ScrArea *area = static_cast<ScrArea *>(msg_val->user_data);
-  ED_area_tag_refresh(area);
+  /* Find the area from the region that owns the subscription, see
+   * #WM_toolsystem_do_msg_notify_tag_refresh. */
+  ScrArea *area;
+  if (WM_window_find_by_region(
+          CTX_wm_manager(C), static_cast<const ARegion *>(msg_val->owner), &area))
+  {
+    ED_area_tag_refresh(area);
+  }
 }
 
 void ED_area_do_mgs_subscribe_for_tool_header(const wmRegionMessageSubscribeParams *params)
