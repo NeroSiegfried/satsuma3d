@@ -312,16 +312,22 @@ static void dpaint_bake_free(void *customdata)
   MEM_delete(job);
 }
 
+/* Clear the state set for the bake. Used by the job and by the bake in #dynamicpaint_bake_exec. */
+static void dpaint_bake_finish(DynamicPaintBakeJob *job)
+{
+  job->canvas->flags &= ~MOD_DPAINT_BAKING;
+
+  dynamicPaint_freeSurfaceData(job->surface);
+
+  G.is_rendering = false;
+}
+
 static void dpaint_bake_endjob(void *customdata)
 {
   DynamicPaintBakeJob *job = static_cast<DynamicPaintBakeJob *>(customdata);
   DynamicPaintCanvasSettings *canvas = job->canvas;
 
-  canvas->flags &= ~MOD_DPAINT_BAKING;
-
-  dynamicPaint_freeSurfaceData(job->surface);
-
-  G.is_rendering = false;
+  dpaint_bake_finish(job);
 
   WM_locked_interface_set(G_MAIN->wm.first(), false);
 
@@ -434,13 +440,9 @@ static void dynamicPaint_bakeImageSequence(DynamicPaintBakeJob *job)
   ED_update_for_newframe(job->bmain, job->depsgraph);
 }
 
-static void dpaint_bake_startjob(void *customdata, wmJobWorkerStatus *worker_status)
+/* Bake the frames of the surface. Used by the job and by #dynamicpaint_bake_exec. */
+static void dpaint_bake_run(DynamicPaintBakeJob *job)
 {
-  DynamicPaintBakeJob *job = static_cast<DynamicPaintBakeJob *>(customdata);
-
-  job->stop = &worker_status->stop;
-  job->do_update = &worker_status->do_update;
-  job->progress = &worker_status->progress;
   job->start = BLI_time_now_seconds();
   job->success = 1;
 
@@ -450,18 +452,28 @@ static void dpaint_bake_startjob(void *customdata, wmJobWorkerStatus *worker_sta
    * scene frame in separate threads
    */
   G.is_rendering = true;
-  BKE_spacedata_draw_locks(REGION_DRAW_LOCK_BAKING);
 
   dynamicPaint_bakeImageSequence(job);
+}
+
+static void dpaint_bake_startjob(void *customdata, wmJobWorkerStatus *worker_status)
+{
+  DynamicPaintBakeJob *job = static_cast<DynamicPaintBakeJob *>(customdata);
+
+  job->stop = &worker_status->stop;
+  job->do_update = &worker_status->do_update;
+  job->progress = &worker_status->progress;
+
+  BKE_spacedata_draw_locks(REGION_DRAW_LOCK_BAKING);
+
+  dpaint_bake_run(job);
 
   worker_status->do_update = true;
   worker_status->stop = false;
 }
 
-/*
- * Bake Dynamic Paint image sequence surface
- */
-static wmOperatorStatus dynamicpaint_bake_exec(bContext *C, wmOperator *op)
+/* Set up a bake of the active surface of the active object's canvas. */
+static DynamicPaintBakeJob *dpaint_bake_job_create(bContext *C, wmOperator *op)
 {
   Depsgraph *depsgraph = CTX_data_ensure_evaluated_depsgraph(C);
   Object *ob_ = ed::object::context_active_object(C);
@@ -477,14 +489,14 @@ static wmOperatorStatus dynamicpaint_bake_exec(bContext *C, wmOperator *op)
       BKE_modifiers_findby_type(object_eval, eModifierType_DynamicPaint));
   if (pmd == nullptr) {
     BKE_report(op->reports, RPT_ERROR, "Bake failed: no Dynamic Paint modifier found");
-    return OPERATOR_CANCELLED;
+    return nullptr;
   }
 
   /* Make sure we're dealing with a canvas */
   DynamicPaintCanvasSettings *canvas = pmd->canvas;
   if (canvas == nullptr) {
     BKE_report(op->reports, RPT_ERROR, "Bake failed: invalid canvas");
-    return OPERATOR_CANCELLED;
+    return nullptr;
   }
   surface = get_activeSurface(canvas);
 
@@ -499,10 +511,62 @@ static wmOperatorStatus dynamicpaint_bake_exec(bContext *C, wmOperator *op)
   job->ob = object_eval;
   job->canvas = canvas;
   job->surface = surface;
+  return job;
+}
 
+/*
+ * Bake Dynamic Paint image sequence surface
+ */
+static wmOperatorStatus dynamicpaint_bake_exec(bContext *C, wmOperator *op)
+{
+  DynamicPaintBakeJob *job = dpaint_bake_job_create(C, op);
+  if (job == nullptr) {
+    return OPERATOR_CANCELLED;
+  }
+
+  /* Bake in place: the images are written when the operator returns. */
+  wmJobWorkerStatus worker_status = {};
+  job->stop = &worker_status.stop;
+  job->do_update = &worker_status.do_update;
+  job->progress = &worker_status.progress;
+
+  dpaint_bake_run(job);
+  dpaint_bake_finish(job);
+
+  const DynamicPaintCanvasSettings *canvas = job->canvas;
+  const bool success = job->success && canvas->error[0] == '\0';
+  if (success) {
+    BKE_reportf(op->reports,
+                RPT_INFO,
+                "DynamicPaint: Bake complete! (%.2f)",
+                BLI_time_now_seconds() - job->start);
+  }
+  else if (canvas->error[0]) {
+    BKE_reportf(op->reports, RPT_ERROR, "DynamicPaint: Bake failed: %s", canvas->error);
+  }
+  else {
+    BKE_report(op->reports, RPT_WARNING, "Baking canceled!");
+  }
+  MEM_delete(job);
+
+  WM_event_add_notifier(C, NC_OBJECT | ND_MODIFIER, nullptr);
+
+  return success ? OPERATOR_FINISHED : OPERATOR_CANCELLED;
+}
+
+static wmOperatorStatus dynamicpaint_bake_invoke(bContext *C,
+                                                 wmOperator *op,
+                                                 const wmEvent * /*event*/)
+{
+  DynamicPaintBakeJob *job = dpaint_bake_job_create(C, op);
+  if (job == nullptr) {
+    return OPERATOR_CANCELLED;
+  }
+
+  Scene *scene = CTX_data_scene(C);
   wmJob *wm_job = WM_jobs_get(CTX_wm_manager(C),
                               CTX_wm_window(C),
-                              CTX_data_scene(C),
+                              scene,
                               "Baking Dynamic Paint...",
                               WM_JOB_PROGRESS,
                               WM_JOB_TYPE_DPAINT_BAKE);
@@ -516,7 +580,30 @@ static wmOperatorStatus dynamicpaint_bake_exec(bContext *C, wmOperator *op)
   /* Bake Dynamic Paint */
   WM_jobs_start(CTX_wm_manager(C), wm_job);
 
-  return OPERATOR_FINISHED;
+  /* Run modal until the bake job is done, so the operator does not return while the job
+   * still evaluates the scene. */
+  op->customdata = scene;
+  WM_event_add_modal_handler(C, op);
+
+  return OPERATOR_RUNNING_MODAL;
+}
+
+static wmOperatorStatus dynamicpaint_bake_modal(bContext *C,
+                                                wmOperator *op,
+                                                const wmEvent * /*event*/)
+{
+  const Scene *scene = static_cast<const Scene *>(op->customdata);
+
+  if (!WM_jobs_has_running(CTX_wm_manager(C), scene, WM_JOB_TYPE_DPAINT_BAKE)) {
+    return OPERATOR_FINISHED | OPERATOR_PASS_THROUGH;
+  }
+
+  return OPERATOR_PASS_THROUGH;
+}
+
+static void dynamicpaint_bake_cancel(bContext *C, wmOperator *op)
+{
+  WM_jobs_kill_type(CTX_wm_manager(C), op->customdata, WM_JOB_TYPE_DPAINT_BAKE);
 }
 
 void DPAINT_OT_bake(wmOperatorType *ot)
@@ -528,6 +615,9 @@ void DPAINT_OT_bake(wmOperatorType *ot)
 
   /* API callbacks. */
   ot->exec = dynamicpaint_bake_exec;
+  ot->invoke = dynamicpaint_bake_invoke;
+  ot->modal = dynamicpaint_bake_modal;
+  ot->cancel = dynamicpaint_bake_cancel;
   ot->poll = ED_operator_object_active_local_editable;
 }
 
