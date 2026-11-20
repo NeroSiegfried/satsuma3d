@@ -67,4 +67,6 @@ def tick():
 
 bpy.context.preferences.view.smooth_view = 0
 save()
-bpy.app.timers.register(tick, first_interval=3.0)
+# Kept when a document opens over the start-up scene, as the iPad's launcher opens one (a check
+# launch's scratch copy); without it the timer is dropped and the test never starts (ROUND7 U4b).
+bpy.app.timers.register(tick, first_interval=8.0, persistent=True)
