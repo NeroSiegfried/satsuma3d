@@ -90,7 +90,7 @@ def main():
     parser.add_argument("--flatbuffers-python", required=True,
                         help="A directory holding the `flatbuffers` Python package")
     parser.add_argument("--scenario", default="actions", choices=("actions", "tabs", "menus", "mirror", "reveal", "knife", "precision", "material",
-                                 "extensions", "keys", "insets", "touch", "numinput", "render", "fingers", "undo", "tolerance", "waiting", "touchstart", "jobs", "renderprogress", "busy", "renderkeep", "desk", "hold"),
+                                 "extensions", "keys", "insets", "touch", "numinput", "render", "fingers", "undo", "tolerance", "waiting", "touchstart", "jobs", "renderprogress", "busy", "renderkeep", "desk", "hold", "stale"),
                         help="`actions`: the palette, long press and radial. `tabs`: every Properties tab in every mode")
     parser.add_argument("--timeout", type=int, default=TIMEOUT, help="Seconds before the run is stopped")
     parser.add_argument("--diagnose-without-persistence-argument", action="store_true",
