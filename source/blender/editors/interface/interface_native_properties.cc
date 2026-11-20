@@ -4706,15 +4706,16 @@ std::string native_preview_path(const Scene *scene, const ImBuf *ibuf, const std
   if (entry.first == hash && !entry.second.empty()) {
     return entry.second;
   }
-  /* In the scene's view transform, as Blender's own editors show it. 5.2 dropped
-   * `IMB_colormanagement_imbuf_make_display_space`; an 8-bit copy is made as the image clipboard
-   * copy does (ROUND7 trial). */
+  /* In the scene's view transform, as 5.1.2's `IMB_colormanagement_imbuf_make_display_space`
+   * gave it (5.2 dropped that): an 8-bit copy made as a render is saved, view and display
+   * transform applied (`save_as_render`). Without it a float preview's linear values were written
+   * as they are, too dark (ROUND7 U4b). */
   ImageFormatData image_format;
   BKE_image_format_init_for_write(&image_format, scene, nullptr);
   BKE_image_format_set(&image_format, nullptr, R_IMF_IMTYPE_PNG);
   image_format.depth = R_IMF_CHAN_DEPTH_8;
   ImBuf *display = IMB_colormanagement_imbuf_for_write(
-      const_cast<ImBuf *>(ibuf), false, true, &image_format);
+      const_cast<ImBuf *>(ibuf), true, true, &image_format);
   BKE_image_format_free(&image_format);
   if (display == ibuf) {
     display = IMB_dupImBuf(ibuf);

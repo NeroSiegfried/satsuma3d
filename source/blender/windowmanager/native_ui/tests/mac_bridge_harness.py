@@ -58,6 +58,10 @@ lib.WM_native_ui_image_take_uvs.restype = ctypes.c_bool
 lib.WM_native_ui_image_take_uvs.argtypes = [ctypes.POINTER(NativeImageUVs)]
 lib.WM_native_ui_image_uvs_free.argtypes = [ctypes.POINTER(NativeImageUVs)]
 lib.free.argtypes = [ctypes.c_void_p]
+lib.WM_native_ui_image_take_pixels.restype = ctypes.c_bool
+lib.WM_native_ui_image_take_pixels.argtypes = [ctypes.POINTER(ctypes.c_char_p),
+                                               ctypes.POINTER(ctypes.POINTER(ctypes.c_uint8))] + \
+    [ctypes.POINTER(ctypes.c_int)] * 4
 lib.WM_native_ui_viewport_insets_set.argtypes = [ctypes.c_float, ctypes.c_float]
 lib.WM_native_ui_top_bar_set.argtypes = [ctypes.c_float]
 lib.WM_native_ui_bottom_tray_set.argtypes = [ctypes.c_float]
@@ -1722,6 +1726,72 @@ def _keys_uv_route():
         finish("done" if not state["problems"] else "error")
         return None
     return 0.25
+
+
+def _take_pixels():
+    """The image editor's picture the bridge published since the last look, or None
+    (`WM_native_ui_image_take_pixels`): its name, size and RGBA bytes, top row first."""
+    name = ctypes.c_char_p()
+    rgba = ctypes.POINTER(ctypes.c_uint8)()
+    w, h, fw, fh = (ctypes.c_int() for _ in range(4))
+    if not lib.WM_native_ui_image_take_pixels(ctypes.byref(name), ctypes.byref(rgba), ctypes.byref(w),
+                                              ctypes.byref(h), ctypes.byref(fw), ctypes.byref(fh)):
+        return None
+    taken = {"name": name.value.decode() if name.value else "", "width": w.value, "height": h.value,
+             "rgba": bytes(rgba[:w.value * h.value * 4]) if rgba else b""}
+    lib.free(ctypes.cast(name, ctypes.c_void_p))
+    if rgba:
+        lib.free(ctypes.cast(rgba, ctypes.c_void_p))
+    return taken
+
+
+def tick_imagecolour():
+    """ROUND7 U4b: the native Image Editor's picture is in the scene's view transform, as Blender's
+    own Image Editor and 5.1.2's display buffer show it. A float image of one linear colour is the
+    canvas; the published centre pixel must equal Blender's own view-transformed 8-bit copy of it
+    (`save_render`), within rounding. 5.3's first copy left float images in linear values."""
+    global step
+    try:
+        pump()
+        step += 1
+        if step == 1:
+            subs["image"] = subscribe("image")
+            image = bpy.data.images.new("U4bColour", 64, 64, float_buffer=True)
+            image.generated_color = (0.2, 0.5, 0.8, 1.0)
+            settings = bpy.context.scene.tool_settings.image_paint
+            settings.mode = 'IMAGE'
+            settings.canvas = image
+            window, area, region = _view3d()
+            with bpy.context.temp_override(window=window, area=area, region=region):
+                bpy.ops.paint.texture_paint_toggle()
+            return 2.0
+        if step == 2:
+            image_update(bpy.context.as_pointer())
+            taken = _take_pixels()
+            report["published"] = None if taken is None else {k: v for k, v in taken.items() if k != "rgba"}
+            problems = []
+            if not taken or not taken["rgba"]:
+                problems.append("no picture published for the canvas")
+            else:
+                at = ((taken["height"] // 2) * taken["width"] + taken["width"] // 2) * 4
+                shown = list(taken["rgba"][at:at + 3])
+                path = os.path.join(bpy.app.tempdir, "u4b_imagecolour.png")
+                bpy.data.images["U4bColour"].save_render(path)
+                expected_image = bpy.data.images.load(path)
+                expected_image.colorspace_settings.name = 'Non-Color'
+                px = list(expected_image.pixels[:4])
+                expected = [round(v * 255) for v in px[:3]]
+                report["shown"], report["expected"] = shown, expected
+                if any(abs(a - b) > 2 for a, b in zip(shown, expected)):
+                    problems.append("the published picture %r is not Blender's own %r" % (shown, expected))
+            report["problems"] = problems
+            finish("done" if not problems else "error")
+            return None
+    except Exception:
+        report["error"] = traceback.format_exc()
+        finish("error")
+        return None
+    return 0.3
 
 
 def tick_extensions():
@@ -4165,5 +4235,5 @@ bpy.app.timers.register(_timed({"touch": tick_touch, "material": tick_material, 
                          "touchstart": tick_touchstart, "jobs": tick_jobs,
                          "renderprogress": tick_render_progress, "busy": tick_busy,
                          "renderkeep": tick_render_keep, "desk": tick_desk, "hold": tick_hold,
-                         "stale": tick_stale}.get(SCENARIO, tick_actions)),
+                         "stale": tick_stale, "imagecolour": tick_imagecolour}.get(SCENARIO, tick_actions)),
                         first_interval=1.0)

@@ -596,14 +596,15 @@ bool native_image_pixels(bContext *C, const DictionaryValue &state, NativeImageP
   ImageUser user = {};
   ImBuf *ibuf = BKE_image_acquire_ibuf(ima, &user, &lock);
   if (ibuf && ibuf->x > 0 && ibuf->y > 0) {
-    /* In the scene's view transform, as the Image Editor shows it. 5.2 dropped the CPU display
-     * buffer (the editor transforms on the GPU), so an 8-bit copy is made the way the clipboard
-     * copy does (ROUND7 trial). */
+    /* In the scene's view transform, as 5.1.2's display buffer gave it. 5.2 dropped the CPU
+     * display buffer (the editor transforms on the GPU), so an 8-bit copy is made as a render is
+     * saved: view and display transform applied (`save_as_render`). Without it a float image's
+     * linear values were sent as they are, too dark (ROUND7 U4b; harness `imagecolour`). */
     ImageFormatData image_format;
     BKE_image_format_init_for_write(&image_format, scene, nullptr);
     BKE_image_format_set(&image_format, nullptr, R_IMF_IMTYPE_PNG);
     image_format.depth = R_IMF_CHAN_DEPTH_8;
-    ImBuf *display_ibuf = IMB_colormanagement_imbuf_for_write(ibuf, false, true, &image_format);
+    ImBuf *display_ibuf = IMB_colormanagement_imbuf_for_write(ibuf, true, true, &image_format);
     if (display_ibuf->float_buffer.data && !display_ibuf->byte_buffer.data) {
       IMB_byte_from_float(display_ibuf);
     }
