@@ -78,6 +78,10 @@ TopBar.swift | internal key: stored setting key (UserDefaults); renaming it woul
 UIKitInterop.swift | internal key: stored setting key (UserDefaults); renaming it would lose the person's setting (D3) | BlenderInterfaceStyle
 wm_apple_ios_blend_document.mm | internal key: folder name in Application Support, holding the person's templates | BlenderTemplates
 wm_apple_ios_blend_document.mm | internal key: key in the template manifest (Blender version a template needs) | minimumBlender
+wm_apple_ios_blend_document.mm | file type: the Blender release that last wrote the document (ROUND7 R7-22) | Last saved by Blender %@: a copy is kept
+wm_apple_ios_blend_document.mm | file type: the Blender release that last wrote the document (ROUND7 R7-22) | Saving it here makes it a Blender %d.%d document, which 
+wm_apple_ios_blend_document.mm | file type: the Blender release that last wrote the document (ROUND7 R7-22) | Blender %@ reads as written by a newer Blender. A copy of 
+wm_apple_ios_blend_document.mm | file type: the Blender release that last wrote the document (ROUND7 R7-22) | “%@” was last saved by Blender %@
 wm_apple_ios_launcher.mm | internal key: Blender's own folder in Application Support, where the engine keeps its files | Blender
 wm_apple_ios_launcher.mm | internal key: stored bookmark key | BlenderOpenDocument
 wm_apple_ios_launcher.mm | internal key: stored session marker (ROUND6 SAFE-4) | BlenderSessionMarker

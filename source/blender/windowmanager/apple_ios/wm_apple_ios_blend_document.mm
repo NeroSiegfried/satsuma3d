@@ -231,6 +231,8 @@ static WMIOSFolderGrant *folder_grant_shown = nil;
   NSString *_failureKeep;
   /** The problem alert being made offers Save Without a Copy. */
   BOOL _keepWaivable;
+  /** The older release was said in an alert, at the first edit: once per open. */
+  BOOL _olderTold;
 }
 
 - (void)dealloc
@@ -319,7 +321,7 @@ static WMIOSFolderGrant *folder_grant_shown = nil;
                        message:[self olderReason]
                 preferredStyle:UIAlertControllerStyleAlert];
   [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
-  WM_native_ui_log("document", "older release: said again");
+  WM_native_ui_log("document", "older release: said");
   [wm_apple_ios_top_presenter() presentViewController:alert animated:YES completion:nil];
 }
 
@@ -924,6 +926,7 @@ static WMIOSFolderGrant *folder_grant_shown = nil;
   [_holdReason release];
   _holdReason = [reason copy];
   _holdCopyOnly = opened.hold_copy_only;
+  _olderTold = NO;
   [_olderRelease release];
   _olderRelease = opened.older_release.empty() ?
                       nil :
@@ -1353,6 +1356,13 @@ static const CFTimeInterval document_save_interval = 60.0;
     WM_native_ui_log("document", "edited");
     /* Marks the document edited, as any edit of a document does. */
     [self updateChangeCount:UIDocumentChangeDone];
+    /* An older release's document is told at its first edit, where a newer one's is asked: the
+     * header shows only its triangle when the bar is full (ROUND7 R7-22). Nothing waits on it. */
+    if (_olderRelease.length && !_olderTold && !self.held) {
+      _olderTold = YES;
+      WM_native_ui_log("document", "older release: told at the first edit");
+      [self presentOlder];
+    }
     if (self.held) {
       /* Asked at the first edit, not at open (ROUND6 SAFE-2). */
       if (!_holdAsked) {
