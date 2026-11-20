@@ -479,7 +479,9 @@ enum ShellSnapshots {
           try? await Task.sleep(for: .seconds(1))
         }
       case "touch":
-        var parts = step.split(separator: " ").map(String.init)
+        /* The words after the verb (the verb itself was read as the place, so every `touch` step
+         * was "unknown" on the device; ROUND7 U4b). */
+        var parts = step.split(separator: " ").dropFirst().map(String.init)
         /* `@<WHERE>[#<button type>[:last]]` in place of `<x> <y>`: the place Blender's map has, with
          * `+` for the space in its name (`@TOPBAR+HEADER#Tab:last`, `@PROPERTIES+WINDOW#Num`). The
          * type by its name in `UI_interface_c.hh`, or `PanelHeader`; a number is refused, as
