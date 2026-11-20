@@ -583,22 +583,51 @@ bool WM_apple_ios_import_file(bContext *C, const char *path)
             .c_str());
     imported = true;
   }
+  std::string elsewhere;
   if (!imported) {
-    const char *app = WM_apple_ios_app_name();
-    WM_native_ui_notice(
-        RPT_WARNING,
-        fmt::format(fmt::runtime(IFACE_("{} cannot open this kind of file: “{}”.")),
-                    app && app[0] ? app : IFACE_("This app"),
-                    name)
-            .c_str());
+    elsewhere = WM_apple_ios_file_elsewhere_notice(path);
+    if (!elsewhere.empty()) {
+      WM_native_ui_notice(RPT_WARNING, elsewhere.c_str());
+    }
+    else {
+      const char *app = WM_apple_ios_app_name();
+      WM_native_ui_notice(
+          RPT_WARNING,
+          fmt::format(fmt::runtime(IFACE_("{} cannot open this kind of file: “{}”.")),
+                      app && app[0] ? app : IFACE_("This app"),
+                      name)
+              .c_str());
+    }
   }
   WM_native_ui_session_log(
       "document",
-      fmt::format("sent to the app: {} {}", name, imported ? "imported" : "not openable").c_str());
+      fmt::format("sent to the app: {} {}",
+                  name,
+                  imported            ? "imported" :
+                  !elsewhere.empty() ? "not imported: an editor takes it by a drop" :
+                                       "not openable")
+          .c_str());
   CTX_wm_window_set(C, previous_window);
   CTX_wm_area_set(C, previous_area);
   CTX_wm_region_set(C, previous_region);
   return imported;
+}
+
+std::string WM_apple_ios_file_elsewhere_notice(const char *path)
+{
+  const std::string name = BLI_path_basename(path);
+  const std::string paths[1] = {std::string(path)};
+  for (const std::unique_ptr<bke::FileHandlerType> &handler : bke::file_handlers()) {
+    if (handler->filter_supported_paths(Span<std::string>(paths, 1)).is_empty()) {
+      continue;
+    }
+    return fmt::format(
+        fmt::runtime(IFACE_("“{}” was not added to the document: drop it on the editor that "
+                            "takes it ({}).")),
+        name,
+        handler->label);
+  }
+  return {};
 }
 
 void WM_apple_ios_import_pending_run(bContext *C)

@@ -157,7 +157,12 @@ bool props_dialog(bContext *C,
 void drop_unhandled(bContext * /*C*/, const char *name, const int count)
 {
   const char *app = WM_apple_ios_app_name();
+  /* One file an editor's drop takes, dropped on another (5.3's text strip `.txt` outside the
+   * Video Sequencer): where it goes, not "cannot open" (ROUND7 U4e). */
+  const std::string elsewhere = count == 1 ? WM_apple_ios_file_elsewhere_notice(name) :
+                                             std::string();
   const std::string text =
+      !elsewhere.empty() ? elsewhere :
       count > 1 ?
           fmt::format(fmt::runtime(IFACE_("{} cannot open these kinds of file, such as “{}”.")),
                       app && app[0] ? app : IFACE_("This app"),
@@ -165,7 +170,12 @@ void drop_unhandled(bContext * /*C*/, const char *name, const int count)
           fmt::format(fmt::runtime(IFACE_("{} cannot open this kind of file: “{}”.")),
                       app && app[0] ? app : IFACE_("This app"),
                       name);
-  WM_native_ui_session_log("warning", fmt::format("drop: nothing took {} ({} files)", name, count).c_str());
+  WM_native_ui_session_log("warning",
+                           fmt::format("drop: nothing took {} ({} files){}",
+                                       name,
+                                       count,
+                                       elsewhere.empty() ? "" : "; an editor takes it by a drop")
+                               .c_str());
   WM_native_ui_notice(RPT_WARNING, text.c_str());
 }
 

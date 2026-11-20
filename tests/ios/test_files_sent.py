@@ -36,7 +36,16 @@ NOT_SENT = {
     'SEQUENCER_FH_image_strip': 'the Video Sequencer\'s own drops; a sent image goes to the 3D View',
     'SEQUENCER_FH_movie_strip': 'the Video Sequencer\'s own drops',
     'SEQUENCER_FH_sound_strip': 'sound is off in the iPad build',
+    # Blender 5.3 (ROUND7 U4e). OpenTimelineIO is not in the iPad's library set
+    # (WITH_OPENTIMELINEIO off): no handler, so a sent `.otio` is "cannot open this kind of file".
+    'IO_FH_otio': 'OpenTimelineIO is off in the iPad build',
+    # Declaring plain text would offer the app for every text file. A `.txt` dropped on the Video
+    # Sequencer is a text strip (Blender's own drop); sent to the app or dropped elsewhere it is
+    # said where it goes (`WM_apple_ios_file_elsewhere_notice`).
+    'SEQUENCER_FH_text_strip': 'the Video Sequencer\'s own drops; plain text would list the app for every text file',
 }
+# Blender 5.3's `.spz` (IO_FH_spz, WITH_IO_SPZ on in the iPad build) is declared: Info.plist's
+# `com.nianticlabs.spz`, imported as a Gaussian splat point cloud into the open document.
 
 
 def handlers():
@@ -112,6 +121,29 @@ class FilesSentTest(unittest.TestCase):
         native = (ROOT / 'source/blender/windowmanager/intern/wm_apple_ios_native.cc').read_text()
         self.assertIn('native.drop_unhandled = drop_unhandled;', native)
         self.assertIn('cannot open this kind of file', native)
+        # A file a handler takes only on another editor (5.3's text strip `.txt`): said where it goes,
+        # sent or dropped, never "cannot open" (ROUND7 U4e).
+        self.assertIn('WM_apple_ios_file_elsewhere_notice(path)', importer)
+        self.assertIn('WM_apple_ios_file_elsewhere_notice(name)', native)
+        elsewhere = files[files.index('std::string WM_apple_ios_file_elsewhere_notice('):]
+        elsewhere = elsewhere[:elsewhere.index('\n}\n')]
+        self.assertIn('bke::file_handlers()', elsewhere)
+        self.assertIn('drop it on the editor that', elsewhere)
+
+    def test_spz_is_declared_and_imported(self):
+        plist = plistlib.loads(PLIST.read_bytes())
+        tags = {d['UTTypeIdentifier']: d['UTTypeTagSpecification']['public.filename-extension']
+                for d in plist['UTImportedTypeDeclarations']}
+        self.assertEqual(tags.get('com.nianticlabs.spz'), ['spz'])
+        spz = (ROOT / 'source/blender/editors/io/io_spz_ops.cc').read_text()
+        self.assertIn('fh->poll_drop = poll_file_object_drop;', spz)
+        # The iPad build's cache, where it has the option (5.1.2's has none): on.
+        for cache in (CACHE, ROOT.parent / 'build53_ios_new/CMakeCache.txt'):
+            text = cache.read_text() if cache.exists() else ''
+            if 'WITH_IO_SPZ:BOOL=' in text:
+                self.assertIn('WITH_IO_SPZ:BOOL=ON', text)
+            if 'WITH_OPENTIMELINEIO:BOOL=' in text:
+                self.assertIn('WITH_OPENTIMELINEIO:BOOL=OFF', text)
 
 
 if __name__ == '__main__':

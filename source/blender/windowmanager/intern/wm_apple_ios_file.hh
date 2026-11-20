@@ -36,6 +36,13 @@ bool WM_apple_ios_import_file(bContext *C, const char *path);
 /** Kept for the next document, when none is open; run once one has opened. */
 void WM_apple_ios_import_pending_add(const char *path);
 void WM_apple_ios_import_pending_run(bContext *C);
+/**
+ * A file no drop box took, or a file sent to the app that the 3D View does not import, may still be
+ * one an editor takes by a drop (5.3: a `.txt` is a text strip, only on the Video Sequencer): the
+ * notice that says so, naming the file handler's kind, or empty when no handler takes the file
+ * anywhere (then "cannot open this kind of file" is true). ROUND7 U4e.
+ */
+std::string WM_apple_ios_file_elsewhere_notice(const char *path);
 
 namespace ui {
 /** The native interface's operator dialog, handing the operator back on OK and Cancel (true for

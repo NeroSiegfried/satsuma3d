@@ -49,6 +49,7 @@
 				<string>org.khronos.gltf.binary</string>
 				<string>org.alembic.abc</string>
 				<string>org.openvdb.vdb</string>
+				<string>com.nianticlabs.spz</string>
 				<string>public.svg-image</string>
 				<string>public.image</string>
 			</array>
@@ -267,6 +268,24 @@
 				<key>public.filename-extension</key>
 				<array>
 					<string>vdb</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+				<string>public.content</string>
+			</array>
+			<key>UTTypeIdentifier</key>
+			<string>com.nianticlabs.spz</string>
+			<key>UTTypeDescription</key>
+			<string>SPZ Gaussian Splat</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>spz</string>
 				</array>
 			</dict>
 		</dict>
