@@ -143,11 +143,16 @@ if(WITH_APPLE_CROSSPLATFORM)
   )
 endif()
 
-# Patch
+# Patch: upstream's patches, then on iOS one that holds only the iOS part (ROUND7 U2).
+set(OIIO_PATCH_PATH ${PATCH_DIR}/openimageio.diff)
 if(WITH_APPLE_CROSSPLATFORM)
-  set(OIIO_PATCH_PATH ${PATCH_DIR}/openimageio_ios.diff)
+  set(OIIO_IOS_PATCH_COMMAND &&
+    ${PATCH_CMD} -p 1 -N -d
+      ${BUILD_DIR}/openimageio/src/external_openimageio/ <
+      ${PATCH_DIR}/openimageio_ios.diff
+  )
 else()
-  set(OIIO_PATCH_PATH ${PATCH_DIR}/openimageio.diff)
+  set(OIIO_IOS_PATCH_COMMAND)
 endif()
 
 ExternalProject_Add(external_openimageio
@@ -167,6 +172,7 @@ ExternalProject_Add(external_openimageio
     ${PATCH_CMD} -p 1 -N -d
       ${BUILD_DIR}/openimageio/src/external_openimageio/ <
       ${PATCH_DIR}/openimageio_psd.diff
+    ${OIIO_IOS_PATCH_COMMAND}
   CMAKE_ARGS
     -DCMAKE_INSTALL_PREFIX=${LIBDIR}/openimageio
     ${DEFAULT_CMAKE_FLAGS}

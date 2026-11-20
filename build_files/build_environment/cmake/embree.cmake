@@ -93,10 +93,16 @@ if(TBB_STATIC_LIBRARY)
   )
 endif()
 
+# Upstream's patch, then on iOS one that holds only the iOS part (ROUND7 U2).
+set(EMBREE_PATCH_PATH ${PATCH_DIR}/embree.diff)
 if(WITH_APPLE_CROSSPLATFORM)
-  set(EMBREE_PATCH_PATH ${PATCH_DIR}/embree_ios.diff)
+  set(EMBREE_IOS_PATCH_COMMAND &&
+    ${PATCH_CMD} -p 1 -d
+      ${BUILD_DIR}/embree/src/external_embree <
+      ${PATCH_DIR}/embree_ios.diff
+  )
 else()
-  set(EMBREE_PATCH_PATH ${PATCH_DIR}/embree.diff)
+  set(EMBREE_IOS_PATCH_COMMAND)
 endif()
 
 ExternalProject_Add(external_embree
@@ -110,6 +116,7 @@ ExternalProject_Add(external_embree
     ${PATCH_CMD} -p 1 -d
       ${BUILD_DIR}/embree/src/external_embree <
       ${EMBREE_PATCH_PATH}
+    ${EMBREE_IOS_PATCH_COMMAND}
 
   CMAKE_ARGS
     -DCMAKE_INSTALL_PREFIX=${LIBDIR}/embree

@@ -85,7 +85,7 @@ add_dependencies(
 )
 
 if(NOT WITH_APPLE_CROSSPLATFORM)
-  add_dependencies(openvdb external_python external_numpy external_nanobind)
+  add_dependencies(external_openvdb external_python external_numpy external_nanobind)
 endif()
 
 if(WIN32)

@@ -8,9 +8,11 @@
     release/ios/stamp_library_set.py --libdir <folder> --identity <id>
 
 Writes `<folder>/.satsuma_library_set`: the set's identity, the source commit the builder ran from
-and the time. `check_library_set.py` accepts the folder as the set a record names with
-`identity stamp <id>`. Run once the builder's harvest has finished (U2), never on a folder that is
-a git checkout of someone else's set: that one is named by its commit.
+and the time, and (from `harvest_library_set.py`) one `built <folder>` or `carried <folder> from
+<commit>` line per folder. `check_library_set.py` accepts the folder as the set a record names with
+`identity stamp <id>`, and compares those lines with the record's. Run once the builder's harvest
+has finished (U2; the harvest calls it), never on a folder that is a git checkout of someone else's
+set: that one is named by its commit.
 """
 
 import argparse
@@ -22,7 +24,7 @@ from pathlib import Path
 STAMP = '.satsuma_library_set'
 
 
-def stamp(libdir, identity, commit):
+def stamp(libdir, identity, commit, lines=()):
     libdir = Path(libdir)
     if not libdir.is_dir():
         raise SystemExit('stamp_library_set: no folder %s' % libdir)
@@ -31,7 +33,9 @@ def stamp(libdir, identity, commit):
     if not identity or any(c.isspace() for c in identity):
         raise SystemExit('stamp_library_set: the identity is one word')
     when = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
-    (libdir / STAMP).write_text('identity %s\nsource %s\nwritten %s\n' % (identity, commit, when), encoding='utf-8')
+    text = 'identity %s\nsource %s\nwritten %s\n' % (identity, commit, when)
+    text += ''.join('%s\n' % line for line in lines)
+    (libdir / STAMP).write_text(text, encoding='utf-8')
 
 
 def main():

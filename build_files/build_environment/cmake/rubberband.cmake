@@ -70,11 +70,15 @@ ExternalProject_Add(external_rubberband
   INSTALL_DIR ${LIBDIR}/rubberband
 )
 
+add_dependencies(
+  external_rubberband
+  external_fftw
+)
 # NOTE: For Apple-crossplatform builds, we will rely on host python being built for cross-compilation
+# (the iOS build still needs FFTW: ROUND7 U2).
 if(NOT WITH_APPLE_CROSSPLATFORM)
   add_dependencies(
     external_rubberband
-    external_fftw
     # Needed for `MESON`.
     external_python_site_packages
   )
