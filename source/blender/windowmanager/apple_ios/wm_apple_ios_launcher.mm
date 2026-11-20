@@ -464,6 +464,7 @@ static NSURL *launcherScratchCreate()
 - (void)importAndOpen:(NSURL *)source name:(NSString *)name;
 - (void)presentRecoveredWork:(UIViewController *)presenter;
 - (void)restoreOpeningVersion;
+- (void)restoreOpeningVersionAsking:(BOOL)ask;
 - (void)documentCommand:(blender::wmDocumentCommand)command argument:(NSString *)argument;
 - (void)templatePickerDismissed;
 - (void)chooseTemplate:(void (^)(NSString *app_template))completion;
@@ -1371,6 +1372,12 @@ static void launcherKeepOpeningVersion(NSURL *document)
 /** File › Restore Version from Opening (decision R6-5). */
 - (void)restoreOpeningVersion
 {
+  [self restoreOpeningVersionAsking:YES];
+}
+
+/** \a ask NO: as its Restore button, without the question (a check launch's step, ROUND7 U4e). */
+- (void)restoreOpeningVersionAsking:(BOOL)ask
+{
   WMIOSBlendDocument *document = [self.document isKindOfClass:WMIOSBlendDocument.class] ?
                                      (WMIOSBlendDocument *)self.document :
                                      nil;
@@ -1400,10 +1407,7 @@ static void launcherKeepOpeningVersion(NSURL *document)
                                                           document.fileURL.lastPathComponent,
                                                           [format stringFromDate:date]]
                 preferredStyle:UIAlertControllerStyleAlert];
-  [alert addAction:[UIAlertAction
-                       actionWithTitle:@"Restore"
-                                 style:UIAlertActionStyleDestructive
-                               handler:^(UIAlertAction *) {
+  void (^restore)(UIAlertAction *) = ^(UIAlertAction *) {
                                  [document retain];
                                  NSURL *target_url = [document.fileURL retain];
                                  /* Off the main queue: the document, as the file's presenter,
@@ -1485,7 +1489,15 @@ static void launcherKeepOpeningVersion(NSURL *document)
                                          [target_url release];
                                        });
                                      });
-                               }]];
+  };
+  if (!ask) {
+    WM_native_ui_log("document", "restore version from opening: by a check step");
+    restore(nil);
+    return;
+  }
+  [alert addAction:[UIAlertAction actionWithTitle:@"Restore"
+                                            style:UIAlertActionStyleDestructive
+                                          handler:restore]];
   [alert addAction:[UIAlertAction actionWithTitle:@"Cancel"
                                             style:UIAlertActionStyleCancel
                                           handler:nil]];
@@ -2098,8 +2110,10 @@ UIViewController *wm_apple_ios_top_presenter()
  * folder read-only and back, so the document cannot be written: ROUND6 SAFE-1), `status` (what the
  * header says and the alert shown, if any); `raise <name>` (a file from a newer Blender) and
  * `answer copy|anyway|readonly` (ROUND6 SAFE-2); `ended [opening|open]` (the session marker as an
- * unexpected end leaves it, ROUND6 SAFE-4); `marker`, `check` and `python <code>` run in Blender,
- * see #WM_apple_ios_document_check_step.
+ * unexpected end leaves it, ROUND6 SAFE-4); `send <name>` (as a file sent to the app);
+ * `setaside revert|lastsaved|restore` (what those
+ * commands' buttons run, ROUND7 U4e); `marker`, `check`, `keepfail on|off`, `autosavefail on|off`,
+ * `reloadscripts` and `python <code>` run in Blender, see #WM_apple_ios_document_check_step.
  */
 void wm_apple_ios_document_check_step(NSString *step, void (^done)(NSString *answer))
 {
@@ -2115,7 +2129,7 @@ void wm_apple_ios_document_check_step(NSString *step, void (^done)(NSString *ans
   NSArray<NSString *> *words = [step componentsSeparatedByString:@" "];
   NSString *verb = words.firstObject ?: @"";
   NSString *rest = words.count > 1 ? [step substringFromIndex:verb.length + 1] : @"";
-  const BOOL names_file = [@[ @"copy", @"open", @"stat", @"raise" ] containsObject:verb];
+  const BOOL names_file = [@[ @"copy", @"open", @"stat", @"raise", @"send" ] containsObject:verb];
   NSFileManager *files = NSFileManager.defaultManager;
   NSURL *file = names_file && rest.length ?
                     [launcherScratchFolder() URLByAppendingPathComponent:rest] :
@@ -2280,8 +2294,38 @@ void wm_apple_ios_document_check_step(NSString *step, void (^done)(NSString *ans
     [document closeWithoutSaving];
     say(document ? @"discard: closed without saving" : @"discard: no document");
   }
+  else if ([verb isEqual:@"send"]) {
+    /* A file of the scratch folder as Files, the share sheet or AirDrop hand one to the app that is
+     * not a `.blend` (ROUND6 FILES-8): imported into the open document or said (ROUND7 U4e). */
+    if (file && [files fileExistsAtPath:file.path]) {
+      [launcher_controller importURL:file];
+      say([@"sent " stringByAppendingString:rest]);
+    }
+    else {
+      say([@"send: no such file " stringByAppendingString:rest]);
+    }
+  }
+  else if ([verb isEqual:@"setaside"]) {
+    /* What Revert's, Open as Last Saved's and Restore Version from Opening's buttons run, without
+     * their questions: each sets the work aside first and stops when it cannot (ROUND7 U4e). */
+    if (!document) {
+      say(@"setaside: no document");
+    }
+    else if ([rest isEqual:@"revert"] || [rest isEqual:@"lastsaved"]) {
+      [document openAsLastSaved:[rest isEqual:@"revert"] ? "revert" : "declined at open"];
+      say([@"setaside " stringByAppendingString:rest]);
+    }
+    else if ([rest isEqual:@"restore"]) {
+      [launcher_controller restoreOpeningVersionAsking:NO];
+      say(@"setaside restore");
+    }
+    else {
+      say([@"setaside: unknown " stringByAppendingString:rest]);
+    }
+  }
   else if ([verb isEqual:@"marker"] || [verb isEqual:@"check"] || [verb isEqual:@"python"] ||
-           [verb isEqual:@"keepfail"])
+           [verb isEqual:@"keepfail"] || [verb isEqual:@"autosavefail"] ||
+           [verb isEqual:@"reloadscripts"])
   {
     const std::string text = step.UTF8String;
     /* Owned until it is called: the lambda does not retain it. */

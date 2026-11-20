@@ -400,10 +400,26 @@ class RecoveryIsShownTest(unittest.TestCase):
         self.assertIn('return wm_apple_ios_autosave_write(', ios, "The timer's failure is not said")
         aside = body_of(self.doc, 'bool WM_apple_ios_document_set_aside(')
         self.assertLess(aside.index('return false;'), aside.index('wm_apple_ios_autosave_set_aside('))
-        restore = body_of(self.launcher, '- (void)restoreOpeningVersion')
+        # Restore's body is `restoreOpeningVersionAsking:` (ROUND7 U4e: a check step runs its
+        # Restore without the question); the menu's command asks.
+        self.assertIn('[self restoreOpeningVersionAsking:YES];',
+                      body_of(self.launcher, '- (void)restoreOpeningVersion\n'))
+        restore = body_of(self.launcher, '- (void)restoreOpeningVersionAsking:(BOOL)ask')
         self.assertNotIn('GHOST_ios_engine_perform', restore)
         self.assertLess(restore.index('if (!wm_apple_ios_document_set_aside_wait('),
                         restore.index('coordinateWritingItemAtURL:'))
+
+    def test_a_failed_auto_save_can_be_made_by_a_check_only(self):
+        # ROUND7 U4e: `document autosavefail on` makes the helper fail as no room would, for a check
+        # launch only, so the device can show the failure said and the four commands stopping.
+        helper = body_of(self.doc, 'bool wm_apple_ios_autosave_write(')
+        self.assertIn('!autosave_fail_for_check && WM_autosave_write(', helper)
+        step = body_of(self.doc, 'std::string WM_apple_ios_document_check_step(')
+        refusal = step.index('BLI_getenv("PLATYPUS_SCRATCH_DOCUMENT") == nullptr')
+        self.assertLess(refusal, step.index('"autosavefail on"'))
+        self.assertLess(refusal, step.index('WM_apple_ios_document_reload_with_scripts(C)'))
+        check = body_of(self.launcher, 'void wm_apple_ios_document_check_step(NSString *step')
+        self.assertLess(check.index('@"PLATYPUS_SCRATCH_DOCUMENT"'), check.index('[verb isEqual:@"setaside"]'))
 
     def test_nothing_opens_in_place_inside_the_app(self):
         commands = body_of(self.launcher, '- (void)documentCommand:(blender::wmDocumentCommand)command')

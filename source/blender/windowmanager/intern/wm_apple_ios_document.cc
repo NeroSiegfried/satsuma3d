@@ -564,6 +564,10 @@ void WM_apple_ios_memory_low(bContext *C)
   }
 }
 
+/** A check launch's `document autosavefail on`: every auto-save fails as if none could be
+ * written (ROUND7 U4e), so the callers' stops can be seen on a device. */
+static bool autosave_fail_for_check = false;
+
 bool wm_apple_ios_autosave_write(wmWindowManager *wm,
                                  Main *bmain,
                                  const char *what,
@@ -571,12 +575,15 @@ bool wm_apple_ios_autosave_write(wmWindowManager *wm,
 {
   /* The cause last told, so a timer failing every interval is said once, not every time. */
   static std::string told;
-  if (WM_autosave_write(wm, bmain, &wm->runtime->reports)) {
+  if (!autosave_fail_for_check && WM_autosave_write(wm, bmain, &wm->runtime->reports)) {
     told.clear();
     return true;
   }
-  const Report *report = BKE_reports_last_displayable(&wm->runtime->reports);
-  const std::string why = (report && report->message) ? report->message :
+  const Report *report = autosave_fail_for_check ?
+                             nullptr :
+                             BKE_reports_last_displayable(&wm->runtime->reports);
+  const std::string why = autosave_fail_for_check ? "a check made it fail on purpose" :
+                          (report && report->message) ? report->message :
                                                         "the auto-save could not be written";
   WM_native_ui_session_log("document",
                            fmt::format("auto-save not written ({}): {}", what, why).c_str());
@@ -1752,6 +1759,17 @@ std::string WM_apple_ios_document_check_step(bContext *C, const std::string &ste
       keep_fail_for_check = step == "keepfail on";
       answer = fmt::format("kept copies {} for this check",
                            keep_fail_for_check ? "fail" : "work again");
+    }
+    else if (step == "autosavefail on" || step == "autosavefail off") {
+      /* ROUND7 U4d's failed auto-save, for a check launch only (ROUND7 U4e). */
+      autosave_fail_for_check = step == "autosavefail on";
+      answer = fmt::format("auto-saves {} for this check",
+                           autosave_fail_for_check ? "fail" : "work again");
+    }
+    else if (step == "reloadscripts") {
+      /* What the trust prompt's Reload with Scripts runs in a document window. */
+      const bool handled = WM_apple_ios_document_reload_with_scripts(C);
+      answer = fmt::format("reload with scripts: {}", handled ? "handled" : "not handled");
     }
     else if (StringRef(step).startswith("python ")) {
       const std::string code = step.substr(7);

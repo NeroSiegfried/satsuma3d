@@ -57,6 +57,8 @@
 /** The recovered-work question's answers, as its buttons give them: Continue from It, or Open as
  * Last Saved (ROUND6 SAFE-5). */
 - (void)answerRecovered:(BOOL)keep;
+/** The work set aside as Recovered Work, then the file read again; stops when it cannot be kept. */
+- (void)openAsLastSaved:(const char *)why;
 @end
 
 /**
