@@ -5779,6 +5779,10 @@ void WM_native_ui_session_log_flush(const bool force)
   if (!session_log_enabled()) {
     return;
   }
+  if (force) {
+    /* Going to the background or ending: what the message guard did, if anything new. */
+    WM_native_ui_msgbus_guard_report("leaving", false);
+  }
   SessionLog &log = session_log();
   std::unique_lock lock(log.mutex, std::try_to_lock);
   if (!lock.owns_lock() || log.lines.empty()) {
@@ -6525,14 +6529,19 @@ bool msgbus_names_area(const wmMsgSubscribeValue &params)
 }
 
 struct MsgbusGuardStats {
-  int passes = 0;
-  int checked = 0;
-  int retargeted = 0;
-  int dropped = 0;
+  /* Read by #WM_native_ui_msgbus_guard_report from the interface's thread. */
+  std::atomic<int> passes = 0;
+  std::atomic<int> checked = 0;
+  std::atomic<int> retargeted = 0;
+  std::atomic<int> dropped = 0;
   /** With #msgbus_guard_verify: subscriptions naming a freed area found when a message was about
    * to be handled, after the guard. Never more than 0. */
   int violations = 0;
   double seconds = 0.0;
+  /** The guard's first act is said in the session's log once; what it did in all, at the session's
+   * end (#WM_native_ui_msgbus_guard_report). Never a line per pass. */
+  std::atomic<bool> first_said = false;
+  std::atomic<int> reported_passes = -1;
 };
 MsgbusGuardStats msgbus_guard_stats;
 /** Set by the Mac harness: recount after the guard in every pass that handles a message. */
@@ -6620,9 +6629,43 @@ void WM_native_ui_msgbus_guard(bContext *C)
     msgbus_guard_stats.dropped++;
   }
   msgbus_guard_stats.seconds += BLI_time_now_seconds() - start;
+  if (!msgbus_guard_stats.first_said && msgbus_guard_stats.retargeted + msgbus_guard_stats.dropped > 0)
+  {
+    msgbus_guard_stats.first_said = true;
+    WM_native_ui_session_log(
+        "msgbus",
+        fmt::format("guard acted for the first time this session (pass {}): {} subscriptions "
+                    "pointed at their region's area, {} owners dropped",
+                    msgbus_guard_stats.passes.load(),
+                    msgbus_guard_stats.retargeted.load(),
+                    msgbus_guard_stats.dropped.load())
+            .c_str());
+  }
   if (msgbus_guard_verify) {
     msgbus_guard_stats.violations += msgbus_stale_count(bmain, wm);
   }
+}
+
+extern "C" void WM_native_ui_msgbus_guard_report(const char *when, const bool always)
+{
+  const int passes = msgbus_guard_stats.passes;
+  /* Nothing new since the last line: said once is enough, unless asked (a document closing). */
+  if (!always && passes == msgbus_guard_stats.reported_passes) {
+    return;
+  }
+  msgbus_guard_stats.reported_passes = passes;
+  const int retargeted = msgbus_guard_stats.retargeted;
+  const int dropped = msgbus_guard_stats.dropped;
+  WM_native_ui_session_log(
+      "msgbus",
+      fmt::format("guard this session ({}): acted on {} subscriptions ({} pointed at their "
+                  "region's area, {} owners dropped) in {} passes that handled messages",
+                  when ? when : "now",
+                  retargeted + dropped,
+                  retargeted,
+                  dropped,
+                  passes)
+          .c_str());
 }
 
 /** For the Mac harness (ROUND7 UF-1): how many message-bus subscriptions name, as their user
