@@ -317,8 +317,8 @@ def pump():
     if numbers and numbers["violations"] and not report.get("guard violations"):
         report["guard violations"] = numbers["violations"]
         report.setdefault("problems", []).append(
-            "UF-2: %d message-bus subscription(s) named a freed area when a message was handled"
-            % numbers["violations"])
+            "UF-2: %d message-bus subscription(s) named an area other than their region's "
+            "(freed or hidden) when a message was handled" % numbers["violations"])
     while True:
         handle = lib.WM_native_ui_take_updates()
         if not handle:
@@ -425,8 +425,8 @@ def finish(status):
         report["msgbus guard"] = numbers
         if numbers["violations"] and not report.get("guard violations"):
             report.setdefault("problems", []).append(
-                "UF-2: %d message-bus subscription(s) named a freed area when a message was handled"
-                % numbers["violations"])
+                "UF-2: %d message-bus subscription(s) named an area other than their region's "
+                "(freed or hidden) when a message was handled" % numbers["violations"])
         if numbers["violations"]:
             status = "error"
     report["status"] = status
@@ -4078,8 +4078,11 @@ def _hold_places():
 # ROUND7 UF-2: every way Blender leaves a full-screen area, each followed by a mode change in the
 # same pass. Leaving frees the full-screen area while the moved 3D View region's subscriptions
 # still name it; the mode's message is handled at the end of that pass. "stale before handling"
-# is what the guard has to mend (more than 0 shows the path frees such an area); the recount
-# after every pass (`pump`) fails the run if one is left when the message is handled.
+# is what the guard has to mend (more than 0 shows the path left such a subscription); the
+# recount after every pass (`pump`) fails the run if one is left when the message is handled.
+# UP-1: the same with a second window open (`wm.window_new`), where Blender 5.3.0 crashed every
+# time: leaving full screen (the area freed), and entering it (the old area alive in the hidden
+# screen, which the guard missed before UP-1).
 def _stale_full(window, area, hide):
     region = next(r for r in area.regions if r.type == 'WINDOW')
     with bpy.context.temp_override(window=window, area=area, region=region):
@@ -4101,7 +4104,12 @@ def _stale_back():
 def _stale_enter(path):
     window, area, region = _view3d()
     prefs = bpy.context.preferences.view
-    if path in ("maximize", "back to previous"):
+    if path.startswith("two windows: "):
+        with bpy.context.temp_override(window=window):
+            bpy.ops.wm.window_new()
+        if path == "two windows: restore":
+            _stale_full(window, area, False)
+    elif path in ("maximize", "back to previous"):
         _stale_full(window, area, False)
     elif path == "focus mode":
         _stale_full(window, area, True)
@@ -4123,7 +4131,10 @@ def _stale_enter(path):
 def _stale_leave(path):
     """Leave the full-screen area; True when it is left in this pass (else in the next one)."""
     window, area, region = _stale_only()
-    if path in ("maximize", "focus mode"):
+    if path.startswith("two windows: "):
+        # Restore out of the maximized area, or maximize the 3D View of the first window.
+        _stale_full(*_view3d()[:2], False)
+    elif path in ("maximize", "focus mode"):
         _stale_full(window, area, path == "focus mode")
     elif path in ("back to previous", "preferences"):
         _stale_back()
@@ -4138,7 +4149,8 @@ def _stale_leave(path):
     return True
 
 
-STALE_PATHS = ["maximize", "focus mode", "back to previous", "render", "preferences", "file browser"]
+STALE_PATHS = ["maximize", "focus mode", "back to previous", "render", "preferences", "file browser",
+               "two windows: restore", "two windows: maximize"]
 # The temporary editors are opened from the native interface too: there the 3D View is already
 # full screen, so ED_screen_temp_space_open stacks the editor in that area instead of making one.
 STALE_NATIVE_PATHS = ["render", "preferences", "file browser"]
@@ -4225,6 +4237,7 @@ def tick_stale():
             entry["full screen"] = bpy.context.window_manager.windows[0].screen.show_fullscreen or \
                 len(bpy.context.window_manager.windows[0].screen.areas) == 1
             entry["editor"] = _stale_only()[1].type
+            entry["windows"] = len(bpy.context.window_manager.windows)
             if stale_state["interface"] == "native" and entry["editor"] == 'VIEW_3D':
                 # The native interface shows only the 3D View: the shell left the temporary
                 # editor in this pass's commands (WM_native_ui_ensure_layout); the mode follows.
@@ -4252,7 +4265,19 @@ def tick_stale():
             entry["mode"] = bpy.data.objects["Cube"].mode
             if 'VIEW_3D' not in entry["back"]:
                 problems.append("UF-2 %s: the 3D View did not come back" % stale_state["key"])
+            if path.startswith("two windows: ") and entry["windows"] < 2:
+                problems.append("UP-1 %s: no second window opened, the case proves nothing" % path)
             _stale_mode('OBJECT')
+            stale_state["phase"] = "tidy" if path.startswith("two windows: ") else "next"
+            return 0.6
+        if phase == "tidy":
+            # Back to one window and no maximized area, in a pass with no mode change.
+            wm = bpy.context.window_manager
+            if wm.windows[0].screen.show_fullscreen:
+                _stale_full(*_view3d()[:2], False)
+            for extra in list(wm.windows)[1:]:
+                with bpy.context.temp_override(window=extra):
+                    bpy.ops.wm.window_close()
             stale_state["phase"] = "next"
             return 0.6
     except Exception:
