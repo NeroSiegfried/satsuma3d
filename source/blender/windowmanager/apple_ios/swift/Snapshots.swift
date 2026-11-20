@@ -317,6 +317,14 @@ enum ShellSnapshots {
         WM_native_ui_log("snapshot", step)
         try? await Task.sleep(for: .seconds(1.5))
       case "dialog":
+        if words.first == "confirm", let dialog = SwiftScenePanels.current?.dialog {
+          /* The operator dialog's OK, as its button (ROUND7 U4e: a sent file's importer options). */
+          let shown = dialog.operation != nil
+          dialog.finishOperation("confirm")
+          WM_native_ui_log("snapshot", "dialog confirm: \(shown ? "confirmed" : "no dialog shown")")
+          try? await Task.sleep(for: .seconds(1))
+          break
+        }
         guard words.first == "cancel" else {
           WM_native_ui_log("snapshot", "unknown step: \(step)")
           break
