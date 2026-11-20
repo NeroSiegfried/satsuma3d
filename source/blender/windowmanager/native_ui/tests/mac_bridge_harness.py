@@ -2262,8 +2262,10 @@ def _point_answering(rect, where):
 
 
 touch_state = {}
-# `ButtonType::ListRow`'s value (UI_interface_c.hh).
-BUTTON_LISTROW = 30
+# Rows Blender drags away, by name (ROUND7 U4e: DESK-4 came from 5.1.2 with the numbers 30, 35, 48,
+# which in 5.3 name ListBox, Extra and Decorator, since 5.2's TextBox moved every later type by one;
+# the map gives names, so no number matched and the check passed on nothing).
+BUTTON_DRAGGED_ROWS = ("ListRow", "PreviewTile", "ViewItem")
 # ROUND6 DESK-4 (H8): each editor's main region as a finger meets it. Lists of rows are interface (a
 # drag scrolls, a tap presses), as is text; what is drawn on, panned or zoomed is a canvas.
 TOUCH_EDITORS = [
@@ -2421,7 +2423,7 @@ def tick_touch():
             return 0.8
         if step == 9:
             # A row Blender drags away takes no drag: a scroll begins there, the drag after a hold.
-            rows = [rect for where, kind, _k, rect in buttons if kind in (BUTTON_LISTROW, 35, 48)]
+            rows = [rect for where, kind, _k, rect in buttons if kind in BUTTON_DRAGGED_ROWS]
             report["list rows in the map"] = len(rows)
             report["Properties' button types on Material"] = sorted({kind for where, kind, _k, _r in buttons
                                                                     if where == "PROPERTIES WINDOW"})
