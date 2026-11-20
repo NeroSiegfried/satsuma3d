@@ -22,10 +22,12 @@ namespace blender {
 struct ARegion;
 struct Depsgraph;
 struct ImBuf;
+struct Main;
 struct ReportList;
 struct Scene;
 struct View3D;
 struct bContext;
+struct wmWindowManager;
 
 /**
  * The document's preview while iOS saves it: everything visible, framed from the 3D View's
@@ -48,6 +50,15 @@ bool wm_apple_ios_autosave_location(const char *blendfile_path, char filepath[FI
 void wm_apple_ios_autosave_remove(const char *blendfile_path);
 /** Note the document file's size and date beside the auto-save just written (ROUND6 SAFE-5). */
 void wm_apple_ios_autosave_written(const char *blendfile_path, const char *autosave);
+/**
+ * Blender's auto-save, written by the app: since 5.3 #WM_autosave_write says whether it was, and a
+ * failure is never silent (ROUND7 U4d). The session log names `what` and Blender's report; the
+ * person is told `consequence` with the report, once per cause until a write succeeds again.
+ */
+bool wm_apple_ios_autosave_write(wmWindowManager *wm,
+                                 Main *bmain,
+                                 const char *what,
+                                 const char *consequence);
 /** Rename the document's auto-save aside as recovered work, listed by the documents. */
 bool wm_apple_ios_autosave_set_aside(const char *blendfile_path, const char *why);
 /**

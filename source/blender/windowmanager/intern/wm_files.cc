@@ -2483,9 +2483,10 @@ static bool wm_autosave_write_try(Main *bmain, wmWindowManager *wm)
 
 #if defined(WITH_APPLE_CROSSPLATFORM) && APPLE_TARGET_IOS
   /* iOS ends apps without warning, and work done in Sculpt or Edit Mode is lost with them: save
-   * in every mode, as the document's own last chance does, see #WM_apple_ios_autosave_now. */
-  WM_autosave_write(wm, bmain, &wm->runtime->reports);
-  return true;
+   * in every mode, as the document's own last chance does, see #WM_apple_ios_autosave_now. A
+   * failure is said, and the timer tries again as Blender's does (ROUND7 U4d). */
+  return wm_apple_ios_autosave_write(
+      wm, bmain, "timer", "Auto-save failed: your latest changes are not kept yet. Save now");
 #endif
 
   char filepath[FILE_MAX];

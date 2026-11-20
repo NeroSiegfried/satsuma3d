@@ -227,9 +227,12 @@ class TOPBAR_MT_file(Menu):
         layout.operator("wm.append", text="Append...", icon='APPEND_BLEND')
         layout.menu("TOPBAR_MT_file_previews")
 
-        layout.separator()
+        # A document is one file: a project's Open and Close start a new file past the document,
+        # and New writes beside it where the app may have no right to (ROUND7 U4d).
+        if not _ipad_app():
+            layout.separator()
 
-        layout.menu("TOPBAR_MT_file_project", icon='PROJECT')
+            layout.menu("TOPBAR_MT_file_project", icon='PROJECT')
 
         layout.separator()
 

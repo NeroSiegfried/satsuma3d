@@ -73,6 +73,12 @@ void wm_apple_ios_document_file_now(UIViewController *presenter, void (^done)(NS
  * the refusal's alert. \a presenter may be nil: the topmost view then presents.
  */
 void wm_apple_ios_document_save_as(UIViewController *presenter);
+/**
+ * The work set aside as Recovered Work (#WM_apple_ios_document_set_aside), waiting for the
+ * engine: off the main queue only. False when it could not be kept, which the engine has said:
+ * the caller must not go on (ROUND7 U4d).
+ */
+bool wm_apple_ios_document_set_aside_wait(const char *why);
 /** The view controller a sheet or alert is presented from: the topmost of the shown window. */
 UIViewController *wm_apple_ios_top_presenter();
 

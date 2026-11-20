@@ -39,6 +39,11 @@
 #include "WM_api.hh"
 #include "WM_types.hh"
 
+#if defined(WITH_APPLE_CROSSPLATFORM) && APPLE_TARGET_IOS
+#  include "WM_apple_ios.hh"
+#  include "WM_native_ui.hh"
+#endif
+
 #include "project_intern.hh"
 #include "wm_files.hh"
 
@@ -477,8 +482,36 @@ void PROJECT_OT_new(wmOperatorType *ot)
 /** \name Open Project Operator
  * \{ */
 
+#if defined(WITH_APPLE_CROSSPLATFORM) && APPLE_TARGET_IOS
+/**
+ * Opening or closing a project starts a new file with the start-up file's `exec`, past the
+ * document's route: in a document window it would replace the document's data with another file,
+ * and the close-file dialog before it would save outside the document (ROUND7 U4d). The iPad's
+ * documents are single files and the File menu does not offer projects there; a call that still
+ * comes (a script, a recent project) is refused and said.
+ */
+static bool project_refused_in_document(wmOperator *op)
+{
+  if (!WM_apple_ios_document_is_loaded()) {
+    return false;
+  }
+  WM_native_ui_session_log(
+      "document",
+      fmt::format("{} refused: it would start a new file past the document", op->idname).c_str());
+  BKE_report(op->reports,
+             RPT_ERROR,
+             "Projects are not available for a document. Open another document instead");
+  return true;
+}
+#endif
+
 static wmOperatorStatus project_open_exec(bContext *C, wmOperator *op)
 {
+#if defined(WITH_APPLE_CROSSPLATFORM) && APPLE_TARGET_IOS
+  if (project_refused_in_document(op)) {
+    return OPERATOR_CANCELLED;
+  }
+#endif
   char dirpath[FILE_MAX];
   RNA_string_get(op->ptr, "directory", dirpath);
   std::string project_root_path = BKE_is_path_inside_blender_project(dirpath);
@@ -529,6 +562,11 @@ static void project_open_after_dialog_callback(bContext *C, void *user_data)
 
 static wmOperatorStatus project_open_invoke(bContext *C, wmOperator *op, const wmEvent * /*event*/)
 {
+#if defined(WITH_APPLE_CROSSPLATFORM) && APPLE_TARGET_IOS
+  if (project_refused_in_document(op)) {
+    return OPERATOR_CANCELLED;
+  }
+#endif
   if (!RNA_boolean_get(op->ptr, "skip_save_check")) {
     RNA_boolean_set(op->ptr, "skip_save_check", true);
     if (wm_operator_close_file_dialog_if_needed(C, op, project_open_after_dialog_callback)) {
@@ -579,6 +617,11 @@ void PROJECT_OT_open(wmOperatorType *ot)
 
 static wmOperatorStatus project_close_exec(bContext *C, wmOperator *op)
 {
+#if defined(WITH_APPLE_CROSSPLATFORM) && APPLE_TARGET_IOS
+  if (project_refused_in_document(op)) {
+    return OPERATOR_CANCELLED;
+  }
+#endif
   BKE_blender_project_config_autosave(CTX_data_main(C));
   BKE_blender_project_clear();
   WM_operator_name_call(
@@ -608,6 +651,11 @@ static wmOperatorStatus project_close_invoke(bContext *C,
                                              wmOperator *op,
                                              const wmEvent * /*event*/)
 {
+#if defined(WITH_APPLE_CROSSPLATFORM) && APPLE_TARGET_IOS
+  if (project_refused_in_document(op)) {
+    return OPERATOR_CANCELLED;
+  }
+#endif
   if (!RNA_boolean_get(op->ptr, "skip_save_check")) {
     RNA_boolean_set(op->ptr, "skip_save_check", true);
     if (wm_operator_close_file_dialog_if_needed(C, op, project_close_after_dialog_callback)) {
