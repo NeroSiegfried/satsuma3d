@@ -427,8 +427,11 @@ enum ShellSnapshots {
           WM_native_ui_log("snapshot", "unknown step: \(step)")
           break
         }
-        /* As the editors menu's Shader Editor does. */
-        if words[1] == "open" { nodes.setKind(.shader) }
+        /* As the editors menu's Shader Editor does, or the one named (`editor nodes open
+         * COMPOSITOR`, as the menu's Compositor; ROUND7 U4b). */
+        if words[1] == "open" {
+          nodes.setKind(words.count > 2 ? NodeEditorModel.Kind(rawValue: words[2]) ?? .shader : .shader)
+        }
         nodes.setShown(words[1] == "open")
         WM_native_ui_log("snapshot", step)
         try? await Task.sleep(for: .seconds(1))
