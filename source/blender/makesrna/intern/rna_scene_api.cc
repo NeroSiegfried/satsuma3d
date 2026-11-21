@@ -20,6 +20,8 @@
 
 #ifdef RNA_RUNTIME
 
+#  include "BKE_lock_exp.hh"
+
 #  include "DNA_screen_types.h"
 
 #  include "BLI_math_matrix_c.hh"
@@ -53,8 +55,14 @@
 
 namespace blender {
 
-static void rna_Scene_frame_set(Scene *scene, Main *bmain, int frame, float subframe)
+static void rna_Scene_frame_set(
+    Scene *scene, Main *bmain, ReportList *reports, int frame, float subframe)
 {
+  /* Lock experiment (`deps`): refused before the frame changes. */
+  if (bke::lock_exp::deps_refused(reports, "Scene.frame_set()")) {
+    return;
+  }
+
   double cfra = double(frame) + double(subframe);
 
   CLAMP(cfra, MINAFRAME, MAXFRAME);
@@ -231,7 +239,7 @@ void RNA_api_scene(StructRNA *srna)
   RNA_def_parameter_flags(parm, PropertyFlag(0), PARM_REQUIRED);
   RNA_def_float(
       func, "subframe", 0.0, 0.0, 1.0, "", "Subframe time, between 0.0 and 1.0", 0.0, 1.0);
-  RNA_def_function_flag(func, FUNC_USE_MAIN);
+  RNA_def_function_flag(func, FUNC_USE_MAIN | FUNC_USE_REPORTS);
 
   func = RNA_def_function(srna, "uvedit_aspect", "rna_Scene_uvedit_aspect");
   RNA_def_function_ui_description(func, "Get uv aspect for current object");

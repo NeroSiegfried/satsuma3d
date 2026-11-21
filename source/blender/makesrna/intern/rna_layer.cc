@@ -20,6 +20,8 @@
 
 #ifdef RNA_RUNTIME
 
+#  include "BKE_lock_exp.hh"
+
 #  ifdef WITH_PYTHON
 #    include "BPY_extern.hh"
 #  endif
@@ -239,6 +241,11 @@ static void rna_ViewLayer_update_tagged(ID *id_ptr,
 {
   Scene *scene = id_cast<Scene *>(id_ptr);
   Depsgraph *depsgraph = BKE_scene_ensure_depsgraph(bmain, scene, view_layer);
+
+  /* Lock experiment (`deps`). */
+  if (bke::lock_exp::deps_refused(reports, "ViewLayer.update()")) {
+    return;
+  }
 
   if (DEG_is_evaluating(depsgraph)) {
     BKE_report(reports, RPT_ERROR, "Dependency graph update requested during evaluation");

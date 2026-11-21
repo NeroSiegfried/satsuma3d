@@ -23,6 +23,8 @@
 
 #ifdef RNA_RUNTIME
 
+#  include "BKE_lock_exp.hh"
+
 #  ifdef WITH_PYTHON
 #    include "BPY_extern.hh"
 #  endif
@@ -294,6 +296,10 @@ static void rna_Depsgraph_debug_stats(Depsgraph *depsgraph, char *result)
 
 static void rna_Depsgraph_update(Depsgraph *depsgraph, Main *bmain, ReportList *reports)
 {
+  /* Lock experiment (`deps`). */
+  if (bke::lock_exp::deps_refused(reports, "Depsgraph.update()")) {
+    return;
+  }
   if (DEG_is_evaluating(depsgraph)) {
     BKE_report(reports, RPT_ERROR, "Dependency graph update requested during evaluation");
     return;

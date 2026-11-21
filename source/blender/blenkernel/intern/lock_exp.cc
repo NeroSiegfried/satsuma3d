@@ -32,6 +32,7 @@
 #include "BKE_global.hh"
 #include "BKE_lock_exp.hh"
 #include "BKE_main.hh"
+#include "BKE_report.hh"
 #include "BKE_wm_runtime.hh"
 
 namespace blender::bke::lock_exp {
@@ -260,6 +261,16 @@ void note_refusal(const char *what)
   if (on(TRACE)) {
     trace_note("REFUSE\t%s", what);
   }
+}
+
+bool deps_refused(ReportList *reports, const char *what)
+{
+  if (!on(DEPS) || !main_thread_job_holds_lock()) {
+    return false;
+  }
+  BKE_reportf(reports, RPT_ERROR, "%s refused: %s", what, refusal_text());
+  note_refusal(what);
+  return true;
 }
 
 EventClass trace_classify()

@@ -19,7 +19,8 @@
  * - `skipall`: as `skip`, for private depsgraphs too.
  * - `ops`: a script's operator call on the main thread is refused while a job holds the lock,
  *   unless the operator has `OPTYPE_LOCK_BYPASS`, and its `poll()` answers false.
- * - `deps`: reserved, script depsgraph requests are refused under the lock.
+ * - `deps`: `Context.evaluated_depsgraph_get()`, `Scene.frame_set()`, `ViewLayer.update()` and
+ *   `Depsgraph.update()` raise an error on the main thread while a job holds the lock.
  * - `nocheck9`: the update around a Python operator call ignores the lock again.
  * - `oldbake`: `DPAINT_OT_bake` starts its job and returns, as in Blender 5.3.0.
  *
@@ -32,6 +33,7 @@
 #include <cstdint>
 
 namespace blender {
+struct ReportList;
 struct wmWindowManager;
 }
 
@@ -103,6 +105,12 @@ const char *refusal_text();
 
 /** With `trace` on, note in the log that a call or step was refused or deferred. */
 void note_refusal(const char *what);
+
+/**
+ * `deps`: refuse a script's request for an evaluation on the main thread while a job holds the
+ * lock. Adds an error to `reports`, which Python raises as RuntimeError, and returns true.
+ */
+bool deps_refused(ReportList *reports, const char *what);
 
 /**
  * Is the calling thread the worker of the job that holds the lock?

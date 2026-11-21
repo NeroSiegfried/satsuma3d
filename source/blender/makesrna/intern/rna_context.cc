@@ -53,6 +53,8 @@ const EnumPropertyItem rna_enum_context_mode_items[] = {
 
 #ifdef RNA_RUNTIME
 
+#  include "BKE_lock_exp.hh"
+
 #  include "DNA_asset_types.h"
 #  include "DNA_userdef_types.h"
 
@@ -223,9 +225,14 @@ static int rna_Context_mode_get(PointerRNA *ptr)
   return CTX_data_mode_enum(C);
 }
 
-static Depsgraph *rna_Context_evaluated_depsgraph_get(bContext *C)
+static Depsgraph *rna_Context_evaluated_depsgraph_get(bContext *C, ReportList *reports)
 {
   Depsgraph *depsgraph;
+
+  /* Lock experiment (`deps`). */
+  if (bke::lock_exp::deps_refused(reports, "Context.evaluated_depsgraph_get()")) {
+    return CTX_data_depsgraph_pointer(C);
+  }
 
 #  ifdef WITH_PYTHON
   /* Allow drivers to be evaluated */
@@ -370,6 +377,7 @@ void RNA_def_context(BlenderRNA *brna)
   RNA_def_property_enum_funcs(prop, "rna_Context_mode_get", nullptr, nullptr);
 
   func = RNA_def_function(srna, "evaluated_depsgraph_get", "rna_Context_evaluated_depsgraph_get");
+  RNA_def_function_flag(func, FUNC_USE_REPORTS);
   RNA_def_function_ui_description(
       func,
       "Get the dependency graph for the current scene and view layer, to access to data-blocks "
