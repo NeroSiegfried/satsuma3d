@@ -61,6 +61,7 @@ static uint32_t switches_parse()
       {"loop", LOOP},
       {"skipall", SKIPALL},
       {"tags", TAGS},
+      {"writes", WRITES},
   };
   uint32_t result = 0;
   std::string list = value;

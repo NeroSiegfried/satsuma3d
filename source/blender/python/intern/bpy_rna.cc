@@ -61,6 +61,7 @@
 #include "BKE_global.hh" /* evil G.* */
 #include "BKE_idprop.hh"
 #include "BKE_idtype.hh"
+#include "BKE_lock_exp.hh"
 #include "BKE_main.hh"
 #include "BKE_report.hh"
 
@@ -475,6 +476,15 @@ void BPY_id_release(ID *id)
  * affected by Python UI drawing method in the main thread. */
 static thread_local bool rna_disallow_writes = false;
 
+/**
+ * Lock experiment (`writes`): writes are refused on the main thread while a job holds the
+ * interface lock, by the same check as #rna_disallow_writes.
+ */
+static bool rna_lock_exp_writes_refused()
+{
+  return bke::lock_exp::on(bke::lock_exp::WRITES) && bke::lock_exp::main_thread_job_holds_lock();
+}
+
 static bool rna_id_write_error(PointerRNA *ptr, PyObject *key)
 {
   ID *id = ptr->owner_id;
@@ -493,6 +503,19 @@ static bool rna_id_write_error(PointerRNA *ptr, PyObject *key)
 
       /* Make a nice string error. */
       BLI_assert(idtype != nullptr);
+      if (!rna_disallow_writes) {
+        /* Lock experiment (`writes`). */
+        PyErr_Format(PyExc_AttributeError,
+                     "Writing to ID classes while a job holds the interface lock is not allowed "
+                     "(WindowManager.is_interface_locked is True): "
+                     "%.200s, %.200s data-block, error setting %.200s.%.200s",
+                     id->name + 2,
+                     idtype,
+                     RNA_struct_identifier(ptr->type),
+                     pyname);
+        bke::lock_exp::note_refusal("writes");
+        return true;
+      }
       PyErr_Format(PyExc_AttributeError,
                    "Writing to ID classes in this context is not allowed: "
                    "%.200s, %.200s data-block, error setting %.200s.%.200s",
@@ -632,7 +655,7 @@ static int mathutils_rna_vector_set(BaseMathObject *bmo, int subtype)
   }
 
 #  ifdef USE_PEDANTIC_WRITE
-  if (rna_disallow_writes && rna_id_write_error(&self->ptr.value(), nullptr)) {
+  if ((rna_disallow_writes || rna_lock_exp_writes_refused()) && rna_id_write_error(&self->ptr.value(), nullptr)) {
     return -1;
   }
 #  endif /* USE_PEDANTIC_WRITE */
@@ -700,7 +723,7 @@ static int mathutils_rna_vector_set_index(BaseMathObject *bmo, int /*subtype*/, 
   }
 
 #  ifdef USE_PEDANTIC_WRITE
-  if (rna_disallow_writes && rna_id_write_error(&self->ptr.value(), nullptr)) {
+  if ((rna_disallow_writes || rna_lock_exp_writes_refused()) && rna_id_write_error(&self->ptr.value(), nullptr)) {
     return -1;
   }
 #  endif /* USE_PEDANTIC_WRITE */
@@ -759,7 +782,7 @@ static int mathutils_rna_matrix_set(BaseMathObject *bmo, int /*subtype*/)
   }
 
 #  ifdef USE_PEDANTIC_WRITE
-  if (rna_disallow_writes && rna_id_write_error(&self->ptr.value(), nullptr)) {
+  if ((rna_disallow_writes || rna_lock_exp_writes_refused()) && rna_id_write_error(&self->ptr.value(), nullptr)) {
     return -1;
   }
 #  endif /* USE_PEDANTIC_WRITE */
@@ -3760,7 +3783,7 @@ static int pyrna_struct_ass_subscript(BPy_StructRNA *self, PyObject *key, PyObje
   IDProperty *group = RNA_struct_idprops(&self->ptr.value(), true);
 
 #ifdef USE_PEDANTIC_WRITE
-  if (rna_disallow_writes && rna_id_write_error(&self->ptr.value(), key)) {
+  if ((rna_disallow_writes || rna_lock_exp_writes_refused()) && rna_id_write_error(&self->ptr.value(), key)) {
     return -1;
   }
 #endif /* USE_PEDANTIC_WRITE */
@@ -5175,7 +5198,7 @@ static int pyrna_struct_setattro(BPy_StructRNA *self, PyObject *pyname, PyObject
   PYRNA_STRUCT_CHECK_INT(self);
 
 #ifdef USE_PEDANTIC_WRITE
-  if (rna_disallow_writes && rna_id_write_error(&self->ptr.value(), pyname)) {
+  if ((rna_disallow_writes || rna_lock_exp_writes_refused()) && rna_id_write_error(&self->ptr.value(), pyname)) {
     return -1;
   }
 #endif /* USE_PEDANTIC_WRITE */
@@ -5361,7 +5384,7 @@ static int pyrna_prop_collection_setattro(BPy_PropertyRNA *self, PyObject *pynam
   PropertyRNA *prop;
 
 #ifdef USE_PEDANTIC_WRITE
-  if (rna_disallow_writes && rna_id_write_error(&self->ptr.value(), pyname)) {
+  if ((rna_disallow_writes || rna_lock_exp_writes_refused()) && rna_id_write_error(&self->ptr.value(), pyname)) {
     return -1;
   }
 #endif /* USE_PEDANTIC_WRITE */
@@ -5405,7 +5428,7 @@ static PyObject *pyrna_prop_collection_idprop_add(BPy_PropertyRNA *self)
   PointerRNA r_ptr;
 
 #ifdef USE_PEDANTIC_WRITE
-  if (rna_disallow_writes && rna_id_write_error(&self->ptr.value(), nullptr)) {
+  if ((rna_disallow_writes || rna_lock_exp_writes_refused()) && rna_id_write_error(&self->ptr.value(), nullptr)) {
     return nullptr;
   }
 #endif /* USE_PEDANTIC_WRITE */
@@ -5434,7 +5457,7 @@ static PyObject *pyrna_prop_collection_idprop_remove(BPy_PropertyRNA *self, PyOb
   const int key = PyLong_AsLong(value);
 
 #ifdef USE_PEDANTIC_WRITE
-  if (rna_disallow_writes && rna_id_write_error(&self->ptr.value(), nullptr)) {
+  if ((rna_disallow_writes || rna_lock_exp_writes_refused()) && rna_id_write_error(&self->ptr.value(), nullptr)) {
     return nullptr;
   }
 #endif /* USE_PEDANTIC_WRITE */
@@ -5462,7 +5485,7 @@ PyDoc_STRVAR(
 static PyObject *pyrna_prop_collection_idprop_clear(BPy_PropertyRNA *self)
 {
 #ifdef USE_PEDANTIC_WRITE
-  if (rna_disallow_writes && rna_id_write_error(&self->ptr.value(), nullptr)) {
+  if ((rna_disallow_writes || rna_lock_exp_writes_refused()) && rna_id_write_error(&self->ptr.value(), nullptr)) {
     return nullptr;
   }
 #endif /* USE_PEDANTIC_WRITE */
@@ -5488,7 +5511,7 @@ static PyObject *pyrna_prop_collection_idprop_move(BPy_PropertyRNA *self, PyObje
   int src_index = 0, dst_index = 0;
 
 #ifdef USE_PEDANTIC_WRITE
-  if (rna_disallow_writes && rna_id_write_error(&self->ptr.value(), nullptr)) {
+  if ((rna_disallow_writes || rna_lock_exp_writes_refused()) && rna_id_write_error(&self->ptr.value(), nullptr)) {
     return nullptr;
   }
 #endif /* USE_PEDANTIC_WRITE */

@@ -23,6 +23,8 @@
  *   `Depsgraph.update()` raise an error on the main thread while a job holds the lock.
  * - `tags`: a depsgraph tag made on the main thread while a job holds the lock is kept aside
  *   and applied on the main thread once the job no longer holds it.
+ * - `writes`: a script's write to ID data on the main thread is refused while a job
+ *   holds the lock, by the check Blender uses for drawing code (`rna_id_write_error`).
  * - `nocheck9`: the update around a Python operator call ignores the lock again.
  * - `oldbake`: `DPAINT_OT_bake` starts its job and returns, as in Blender 5.3.0.
  *
@@ -52,6 +54,7 @@ enum Switch : uint32_t {
   LOOP = (1u << 7),
   SKIPALL = (1u << 8),
   TAGS = (1u << 9),
+  WRITES = (1u << 10),
 };
 
 /** The switches, parsed once during static initialization. */
