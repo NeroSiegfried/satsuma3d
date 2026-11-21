@@ -28,6 +28,7 @@
 #include "BKE_deform.hh"
 #include "BKE_dynamicpaint.h"
 #include "BKE_global.hh"
+#include "BKE_lock_exp.hh"
 #include "BKE_main.hh"
 #include "BKE_modifier.hh"
 #include "BKE_object_deform.h"
@@ -514,6 +515,27 @@ static DynamicPaintBakeJob *dpaint_bake_job_create(bContext *C, wmOperator *op)
   return job;
 }
 
+/* Start the bake as a job that locks the interface. */
+static void dpaint_bake_job_start(bContext *C, DynamicPaintBakeJob *job)
+{
+  Scene *scene = CTX_data_scene(C);
+  wmJob *wm_job = WM_jobs_get(CTX_wm_manager(C),
+                              CTX_wm_window(C),
+                              scene,
+                              "Baking Dynamic Paint...",
+                              WM_JOB_PROGRESS,
+                              WM_JOB_TYPE_DPAINT_BAKE);
+
+  WM_jobs_customdata_set(wm_job, job, dpaint_bake_free);
+  WM_jobs_timer(wm_job, 0.1, NC_OBJECT | ND_MODIFIER, NC_OBJECT | ND_MODIFIER);
+  WM_jobs_callbacks(wm_job, dpaint_bake_startjob, nullptr, nullptr, dpaint_bake_endjob);
+
+  WM_locked_interface_set_with_flags(CTX_wm_manager(C), REGION_DRAW_LOCK_BAKING);
+
+  /* Bake Dynamic Paint */
+  WM_jobs_start(CTX_wm_manager(C), wm_job);
+}
+
 /*
  * Bake Dynamic Paint image sequence surface
  */
@@ -522,6 +544,12 @@ static wmOperatorStatus dynamicpaint_bake_exec(bContext *C, wmOperator *op)
   DynamicPaintBakeJob *job = dpaint_bake_job_create(C, op);
   if (job == nullptr) {
     return OPERATOR_CANCELLED;
+  }
+
+  /* Lock experiment (`oldbake`): as in Blender 5.3.0, start the job and return. */
+  if (bke::lock_exp::on(bke::lock_exp::OLDBAKE)) {
+    dpaint_bake_job_start(C, job);
+    return OPERATOR_FINISHED;
   }
 
   /* Bake in place: the images are written when the operator returns. */
@@ -558,27 +586,18 @@ static wmOperatorStatus dynamicpaint_bake_invoke(bContext *C,
                                                  wmOperator *op,
                                                  const wmEvent * /*event*/)
 {
+  /* Lock experiment (`oldbake`): Blender 5.3.0 had no invoke, a call by invoke ran exec. */
+  if (bke::lock_exp::on(bke::lock_exp::OLDBAKE)) {
+    return dynamicpaint_bake_exec(C, op);
+  }
+
   DynamicPaintBakeJob *job = dpaint_bake_job_create(C, op);
   if (job == nullptr) {
     return OPERATOR_CANCELLED;
   }
 
   Scene *scene = CTX_data_scene(C);
-  wmJob *wm_job = WM_jobs_get(CTX_wm_manager(C),
-                              CTX_wm_window(C),
-                              scene,
-                              "Baking Dynamic Paint...",
-                              WM_JOB_PROGRESS,
-                              WM_JOB_TYPE_DPAINT_BAKE);
-
-  WM_jobs_customdata_set(wm_job, job, dpaint_bake_free);
-  WM_jobs_timer(wm_job, 0.1, NC_OBJECT | ND_MODIFIER, NC_OBJECT | ND_MODIFIER);
-  WM_jobs_callbacks(wm_job, dpaint_bake_startjob, nullptr, nullptr, dpaint_bake_endjob);
-
-  WM_locked_interface_set_with_flags(CTX_wm_manager(C), REGION_DRAW_LOCK_BAKING);
-
-  /* Bake Dynamic Paint */
-  WM_jobs_start(CTX_wm_manager(C), wm_job);
+  dpaint_bake_job_start(C, job);
 
   /* Run modal until the bake job is done, so the operator does not return while the job
    * still evaluates the scene. */

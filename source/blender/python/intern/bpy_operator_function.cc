@@ -40,6 +40,7 @@
 
 #include "BKE_context.hh"
 #include "BKE_layer.hh"
+#include "BKE_lock_exp.hh"
 #include "BKE_main.hh"
 #include "BKE_report.hh"
 #include "BKE_scene.hh"
@@ -89,7 +90,9 @@ static void bpy_op_view_layer_update(bContext *C)
    * Follow #wm_event_do_depsgraph and leave the update to the main loop once the job ends.
    * Handlers running in a render thread under a locked interface still update here,
    * since the main thread does not evaluate the depsgraph while the interface is locked. */
-  if (CTX_wm_manager(C) && CTX_wm_interface_locked(C) && BLI_thread_is_main()) {
+  if (CTX_wm_manager(C) && CTX_wm_interface_locked(C) && BLI_thread_is_main() &&
+      !bke::lock_exp::on(bke::lock_exp::NOCHECK9))
+  {
     return;
   }
 
