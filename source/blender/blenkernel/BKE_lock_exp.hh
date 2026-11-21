@@ -27,6 +27,10 @@
 
 #include <cstdint>
 
+namespace blender {
+struct wmWindowManager;
+}
+
 namespace blender::bke::lock_exp {
 
 enum Switch : uint32_t {
@@ -46,5 +50,48 @@ inline bool on(const Switch s)
 {
   return (switches & s) != 0;
 }
+
+/* -------------------------------------------------------------------- */
+/** \name The lock's holder record (piece 2)
+ *
+ * Kept in #WindowManagerRuntime by #WM_locked_interface_set_with_flags and by the jobs system.
+ * \{ */
+
+enum class Holder : int {
+  /** The interface is not locked. */
+  None = 0,
+  /** Locked by the main thread for its own work, with no job (pose library, a bake run in
+   * place). */
+  MainThread = 1,
+  /** Locked for a job's worker thread, running or about to start. */
+  Job = 2,
+  /** The job's worker thread has returned, its end callback has not unlocked yet. */
+  JobDone = 3,
+};
+
+/** Called by the jobs system in the worker thread: the job it runs, nullptr when it returns. */
+void worker_set(const void *job, int job_type);
+/** The job the calling thread runs as its worker, or nullptr. */
+const void *worker_get();
+
+/** Called by #WM_locked_interface_set_with_flags after it set the flag. */
+void holder_on_lock(wmWindowManager *wm, bool lock);
+/** Called by #WM_jobs_start before the worker thread starts, and when a job is suspended. */
+void holder_on_job_start(wmWindowManager *wm, const void *job, int job_type);
+/** Called in the worker thread when the job's start callback returns. */
+void holder_on_job_thread_end(wmWindowManager *wm, const void *job);
+
+/**
+ * Is the interface lock held for a job's worker thread, running or about to start?
+ * With `noholder`: is the interface locked at all.
+ */
+bool held_by_job(const wmWindowManager *wm);
+/**
+ * Is the calling thread the worker of the job that holds the lock?
+ * With `noholder`: always false, the plain flag cannot tell.
+ */
+bool is_worker_thread(const wmWindowManager *wm);
+
+/** \} */
 
 }  // namespace blender::bke::lock_exp

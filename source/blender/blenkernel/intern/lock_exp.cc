@@ -12,7 +12,12 @@
 #include <cstdlib>
 #include <string>
 
+#include "DNA_windowmanager_types.h"
+
+#include "BLI_utildefines.hh"
+
 #include "BKE_lock_exp.hh"
+#include "BKE_wm_runtime.hh"
 
 namespace blender::bke::lock_exp {
 
@@ -63,6 +68,100 @@ static uint32_t switches_parse()
 }
 
 const uint32_t switches = switches_parse();
+
+/** \} */
+
+/* -------------------------------------------------------------------- */
+/** \name The lock's holder record
+ * \{ */
+
+static thread_local const void *worker_job = nullptr;
+static thread_local int worker_job_type = 0;
+
+void worker_set(const void *job, const int job_type)
+{
+  worker_job = job;
+  worker_job_type = job_type;
+}
+
+const void *worker_get()
+{
+  return worker_job;
+}
+
+void holder_on_lock(wmWindowManager *wm, const bool lock)
+{
+  WindowManagerRuntime &runtime = *wm->runtime;
+  if (!lock) {
+    runtime.interface_lock_holder.store(int(Holder::None), std::memory_order_release);
+    runtime.interface_lock_job.store(nullptr, std::memory_order_release);
+    runtime.interface_lock_job_type.store(0, std::memory_order_release);
+    return;
+  }
+  const Holder holder = Holder(runtime.interface_lock_holder.load(std::memory_order_acquire));
+  if (worker_job != nullptr) {
+    /* Raised late, inside the job's own thread (Alembic, USD, the point cache's second raise).
+     * A lock already held by another job keeps its holder. */
+    if (holder != Holder::Job) {
+      runtime.interface_lock_job.store(worker_job, std::memory_order_release);
+      runtime.interface_lock_job_type.store(worker_job_type, std::memory_order_release);
+      runtime.interface_lock_holder.store(int(Holder::Job), std::memory_order_release);
+    }
+    return;
+  }
+  /* Raised on a thread that runs no job. Usually the main thread right before #WM_jobs_start,
+   * which then names the job. A lock that a job already holds keeps its holder (the pose
+   * library restores the flag it found). */
+  if (holder == Holder::None) {
+    runtime.interface_lock_holder.store(int(Holder::MainThread), std::memory_order_release);
+  }
+}
+
+void holder_on_job_start(wmWindowManager *wm, const void *job, const int job_type)
+{
+  WindowManagerRuntime &runtime = *wm->runtime;
+  if (runtime.is_interface_locked) {
+    const Holder holder = Holder(runtime.interface_lock_holder.load(std::memory_order_acquire));
+    if (ELEM(holder, Holder::MainThread, Holder::JobDone) ||
+        (holder == Holder::Job &&
+         runtime.interface_lock_job.load(std::memory_order_acquire) == job))
+    {
+      runtime.interface_lock_job.store(job, std::memory_order_release);
+      runtime.interface_lock_job_type.store(job_type, std::memory_order_release);
+      runtime.interface_lock_holder.store(int(Holder::Job), std::memory_order_release);
+    }
+  }
+}
+
+void holder_on_job_thread_end(wmWindowManager *wm, const void *job)
+{
+  WindowManagerRuntime &runtime = *wm->runtime;
+  if (Holder(runtime.interface_lock_holder.load(std::memory_order_acquire)) == Holder::Job &&
+      runtime.interface_lock_job.load(std::memory_order_acquire) == job)
+  {
+    runtime.interface_lock_holder.store(int(Holder::JobDone), std::memory_order_release);
+  }
+}
+
+bool held_by_job(const wmWindowManager *wm)
+{
+  if (on(NOHOLDER)) {
+    return wm->runtime->is_interface_locked;
+  }
+  return Holder(wm->runtime->interface_lock_holder.load(std::memory_order_acquire)) ==
+         Holder::Job;
+}
+
+bool is_worker_thread(const wmWindowManager *wm)
+{
+  if (on(NOHOLDER)) {
+    return false;
+  }
+  return worker_job != nullptr &&
+         Holder(wm->runtime->interface_lock_holder.load(std::memory_order_acquire)) ==
+             Holder::Job &&
+         wm->runtime->interface_lock_job.load(std::memory_order_acquire) == worker_job;
+}
 
 /** \} */
 

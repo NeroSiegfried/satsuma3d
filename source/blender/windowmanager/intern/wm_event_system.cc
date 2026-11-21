@@ -40,6 +40,7 @@
 #include "BKE_context.hh"
 #include "BKE_customdata.hh"
 #include "BKE_global.hh"
+#include "BKE_lock_exp.hh"
 #include "BKE_id_hash.hh"
 #include "BKE_idprop.hh"
 #include "BKE_layer.hh"
@@ -7422,6 +7423,8 @@ void WM_locked_interface_set_with_flags(wmWindowManager *wm, short lock_flags)
    * pollute global context with such an information for now).
    */
   wm->runtime->is_interface_locked = (lock_flags != 0);
+  /* Lock experiment: record who holds the lock. */
+  bke::lock_exp::holder_on_lock(wm, lock_flags != 0);
 
   BKE_spacedata_draw_locks(static_cast<ARegionDrawLockFlags>(lock_flags));
 }

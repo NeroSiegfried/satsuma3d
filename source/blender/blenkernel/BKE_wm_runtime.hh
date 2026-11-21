@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <optional>
 
 #include "BKE_report.hh"
@@ -57,6 +58,14 @@ struct WindowManagerRuntime {
 
   /** Indicates whether interface is locked for user interaction. */
   bool is_interface_locked = false;
+
+  /**
+   * Lock experiment: who holds the interface lock (#bke::lock_exp::Holder), the job, and
+   * the job's type. Read from any thread, see `BKE_lock_exp.hh`.
+   */
+  std::atomic<int> interface_lock_holder = 0;
+  std::atomic<const void *> interface_lock_job = nullptr;
+  std::atomic<int> interface_lock_job_type = 0;
 
   /** Indicates whether modified images should be saved when saving the blend file. */
   char save_modified_images_when_file_is_saved = true;

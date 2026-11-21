@@ -27,6 +27,8 @@
 
 #include "BKE_context.hh"
 #include "BKE_global.hh"
+#include "BKE_lock_exp.hh"
+#include "BKE_main.hh"
 #include "BKE_report.hh"
 
 #include "SEQ_prefetch.hh"
@@ -454,7 +456,13 @@ static void *do_job_thread(void *job_v)
 {
   wmJob *wm_job = static_cast<wmJob *>(job_v);
 
+  /* Lock experiment: a lock raised in this thread is held by this job. */
+  bke::lock_exp::worker_set(wm_job, wm_job->job_type);
   wm_job->startjob(wm_job->run_customdata, &wm_job->worker_status);
+  if (wmWindowManager *wm = G_MAIN ? G_MAIN->wm.first() : nullptr) {
+    bke::lock_exp::holder_on_job_thread_end(wm, wm_job);
+  }
+  bke::lock_exp::worker_set(nullptr, 0);
   wm_job->ready = true;
 
   return nullptr;
@@ -544,8 +552,16 @@ void WM_jobs_start(wmWindowManager *wm, wmJob *wm_job)
 
         // printf("job started: %s\n", wm_job->name);
 
+        /* Lock experiment: a lock raised for this job is now held by it. */
+        bke::lock_exp::holder_on_job_start(wm, wm_job, wm_job->job_type);
+
         BLI_threadpool_init(&wm_job->threads, do_job_thread, 1);
         BLI_threadpool_insert(&wm_job->threads, wm_job);
+      }
+
+      else {
+        /* Lock experiment: a suspended job holds the lock raised for it. */
+        bke::lock_exp::holder_on_job_start(wm, wm_job, wm_job->job_type);
       }
 
       /* Restarted job has timer already. */
