@@ -94,4 +94,39 @@ bool is_worker_thread(const wmWindowManager *wm);
 
 /** \} */
 
+/* -------------------------------------------------------------------- */
+/** \name The log (piece 1)
+ * \{ */
+
+enum class EventClass {
+  None = 0,
+  /** The main thread evaluates while a job holds the lock. */
+  Door,
+  /** Information only: a thread that is neither the main thread nor the lock's worker. */
+  OtherThread,
+};
+
+/** Classify an evaluation about to start on the calling thread. Only call with `trace` on. */
+EventClass trace_classify();
+
+/**
+ * Write one event, with a caller key from the stack, and the full stack once per distinct key.
+ * \param function: the depsgraph function, e.g. `DEG_evaluate_on_refresh`.
+ * \param own_depsgraph: the view layer's own depsgraph, or a private one.
+ * \param tagged: the depsgraph had updates pending when the call started.
+ */
+void trace_log(EventClass event_class, const char *function, bool own_depsgraph, bool tagged);
+
+/**
+ * The Python module sets these. The first writes `file:line` of the running script, or nothing.
+ * The second keeps the location before Blender releases the GIL.
+ */
+using PythonLocationFn = void (*)(char *buf, int buf_len);
+using PythonSaveFn = void (*)(bool save);
+void python_location_fn_set(PythonLocationFn fn, PythonSaveFn save_fn);
+/** Called by #BPY_thread_save with `trace` on. */
+void python_location_save();
+
+/** \} */
+
 }  // namespace blender::bke::lock_exp

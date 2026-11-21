@@ -8,6 +8,7 @@
  * Evaluation engine entry-points for Depsgraph Engine.
  */
 
+#include "BKE_lock_exp.hh"
 #include "BKE_scene.hh"
 
 #include "DNA_scene_types.h"
@@ -52,8 +53,27 @@ static void deg_flush_updates_and_refresh(deg::Depsgraph *deg_graph,
   deg_graph->sync_writeback_callbacks.clear();
 }
 
+/**
+ * Lock experiment (`trace`): log an evaluation that starts while a job holds the interface
+ * lock. The evaluation still runs.
+ */
+static void deg_lock_exp_trace(Depsgraph *graph, const char *function, const bool tagged)
+{
+  const bke::lock_exp::EventClass event_class = bke::lock_exp::trace_classify();
+  if (event_class == bke::lock_exp::EventClass::None) {
+    return;
+  }
+  const Scene *scene = DEG_get_input_scene(graph);
+  const ViewLayer *view_layer = DEG_get_input_view_layer(graph);
+  const bool own_depsgraph = BKE_scene_get_depsgraph(scene, view_layer) == graph;
+  bke::lock_exp::trace_log(event_class, function, own_depsgraph, tagged);
+}
+
 void DEG_evaluate_on_refresh(Depsgraph *graph, const DepsgraphEvaluateSyncWriteback sync_writeback)
 {
+  if (bke::lock_exp::on(bke::lock_exp::TRACE)) [[unlikely]] {
+    deg_lock_exp_trace(graph, "DEG_evaluate_on_refresh", !DEG_is_fully_evaluated(graph));
+  }
   deg::Depsgraph *deg_graph = reinterpret_cast<deg::Depsgraph *>(graph);
   const Scene *scene = DEG_get_input_scene(graph);
   const float frame = BKE_scene_frame_get(scene);
@@ -80,6 +100,9 @@ void DEG_evaluate_on_framechange(Depsgraph *graph,
                                  float frame,
                                  const DepsgraphEvaluateSyncWriteback sync_writeback)
 {
+  if (bke::lock_exp::on(bke::lock_exp::TRACE)) [[unlikely]] {
+    deg_lock_exp_trace(graph, "DEG_evaluate_on_framechange", true);
+  }
   deg::Depsgraph *deg_graph = reinterpret_cast<deg::Depsgraph *>(graph);
   const Scene *scene = DEG_get_input_scene(graph);
 

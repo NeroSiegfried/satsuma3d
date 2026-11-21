@@ -16,6 +16,8 @@
 
 #include "../BPY_extern.hh"
 
+#include "BKE_lock_exp.hh"
+
 namespace blender {
 
 BPy_ThreadStatePtr BPY_thread_save()
@@ -26,6 +28,10 @@ BPy_ThreadStatePtr BPY_thread_save()
    * `PyEval_SaveThread()` will release the GIL, so this thread has to have the GIL to begin with
    * or badness will ensue. */
   if (PyThreadState_GetUnchecked() && PyGILState_Check()) {
+    /* Lock experiment: keep the script location for the `trace` log. */
+    if (bke::lock_exp::on(bke::lock_exp::TRACE)) {
+      bke::lock_exp::python_location_save();
+    }
     return static_cast<BPy_ThreadStatePtr>(PyEval_SaveThread());
   }
   return nullptr;

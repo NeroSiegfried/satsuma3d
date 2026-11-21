@@ -25,6 +25,7 @@
 
 #include "BPY_extern.hh"
 #include "bpy_capi_utils.hh"
+#include "bpy_lock_exp.hh"
 #include "bpy_operator_function.hh"
 #include "bpy_rna.hh" /* for setting argument properties & type method `get_rna_type`. */
 
@@ -330,6 +331,7 @@ static std::optional<wmOperatorStatus> bpy_op_fn_call_impl(const char *opname,
       /* NOTE: I have not seen any examples of code that does this
        * so it may not be officially supported but seems to work ok. */
       {
+        BPY_lock_exp_save_location(true);
         PyThreadState *ts = PyEval_SaveThread();
 #endif
 

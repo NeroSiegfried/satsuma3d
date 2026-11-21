@@ -38,6 +38,7 @@
 #include "bpy_audaspace.hh"
 #include "bpy_capi_utils.hh"
 #include "bpy_intern_string.hh"
+#include "bpy_lock_exp.hh"
 #include "bpy_path.hh"
 #include "bpy_props.hh"
 #include "bpy_rna.hh"
@@ -666,6 +667,9 @@ void BPY_python_start(bContext *C, int argc, const char **argv)
   BPy_init_modules(C);
 
   pyrna_alloc_types();
+
+  /* Lock experiment: the script location for the `trace` log. */
+  BPY_lock_exp_init();
 
 #ifndef WITH_PYTHON_MODULE
   /* Python module runs `atexit` when `bpy` is freed. */

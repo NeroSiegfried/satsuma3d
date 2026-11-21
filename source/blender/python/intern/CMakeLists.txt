@@ -45,6 +45,7 @@ set(SRC
   bpy_intern_string.cc
   bpy_library_load.cc
   bpy_library_write.cc
+  bpy_lock_exp.cc
   bpy_msgbus.cc
   bpy_operator.cc
   bpy_operator_function.cc
@@ -95,6 +96,7 @@ set(SRC
   bpy_intern_string.hh
   bpy_library.hh
   bpy_msgbus.hh
+  bpy_lock_exp.hh
   bpy_operator.hh
   bpy_operator_function.hh
   bpy_operator_wrap.hh
