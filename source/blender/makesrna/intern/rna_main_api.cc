@@ -19,6 +19,8 @@
 
 #ifdef RNA_RUNTIME
 
+#  include "BKE_lock_exp.hh"
+
 #  include "BLI_string.hh"
 #  include "BLI_string_utf8.hh"
 
@@ -119,6 +121,10 @@ static void rna_Main_ID_remove(Main *bmain,
                                bool do_id_user,
                                bool do_ui_user)
 {
+  /* Lock experiment (`frees`): a job may be reading this data-block. */
+  if (bke::lock_exp::frees_refused(reports, "BlendData remove()")) {
+    return;
+  }
   ID *id = static_cast<ID *>(id_ptr->data);
   if (id->tag & ID_TAG_NO_MAIN) {
     BKE_reportf(reports,

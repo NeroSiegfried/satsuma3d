@@ -20,6 +20,7 @@
 #include "BKE_global.hh"
 #include "BKE_lib_id.hh"
 #include "BKE_lib_query.hh"
+#include "BKE_lock_exp.hh"
 #include "BKE_main.hh"
 
 #include "DNA_ID.h"
@@ -998,6 +999,12 @@ PyDoc_STRVAR(
     "   :type ids: Sequence[:class:`bpy.types.ID`]\n");
 static PyObject *bpy_batch_remove(PyObject *self, PyObject *args, PyObject *kwds)
 {
+  /* Lock experiment (`frees`): a job may be reading these data-blocks. */
+  if (bke::lock_exp::on(bke::lock_exp::FREES) && bke::lock_exp::main_thread_job_holds_lock()) {
+    PyErr_Format(PyExc_RuntimeError, "bpy.data.batch_remove() refused: %s", bke::lock_exp::refusal_text());
+    bke::lock_exp::note_refusal("bpy.data.batch_remove()");
+    return nullptr;
+  }
   Main *bmain = pyrna_bmain_FromPyObject(self);
   if (!bmain) {
     return nullptr;
@@ -1066,6 +1073,12 @@ PyDoc_STRVAR(
     "   :rtype: int\n");
 static PyObject *bpy_orphans_purge(PyObject *self, PyObject *args, PyObject *kwds)
 {
+  /* Lock experiment (`frees`): a job may be reading these data-blocks. */
+  if (bke::lock_exp::on(bke::lock_exp::FREES) && bke::lock_exp::main_thread_job_holds_lock()) {
+    PyErr_Format(PyExc_RuntimeError, "bpy.data.orphans_purge() refused: %s", bke::lock_exp::refusal_text());
+    bke::lock_exp::note_refusal("bpy.data.orphans_purge()");
+    return nullptr;
+  }
   Main *bmain = pyrna_bmain_FromPyObject(self);
   if (!bmain) {
     return nullptr;

@@ -27,6 +27,8 @@
  *   holds the lock, by the check Blender uses for drawing code (`rna_id_write_error`).
  * - `oldcmds`: the commands fixed in UP-6 behave as in Blender 5.3.0 (the sound mixdown
  *   returns while its job runs, five jobs raise the lock late in their own thread).
+ * - `frees`: `bpy.data.<kind>.remove()`, `bpy.data.batch_remove()` and
+ *   `bpy.data.orphans_purge()` are refused on the main thread while a job holds the lock.
  * - `nocheck9`: the update around a Python operator call ignores the lock again.
  * - `oldbake`: `DPAINT_OT_bake` starts its job and returns, as in Blender 5.3.0.
  *
@@ -58,6 +60,7 @@ enum Switch : uint32_t {
   TAGS = (1u << 9),
   WRITES = (1u << 10),
   OLDCMDS = (1u << 11),
+  FREES = (1u << 12),
 };
 
 /** The switches, parsed once during static initialization. */
@@ -123,6 +126,9 @@ void note(const char *text);
  * lock. Adds an error to `reports`, which Python raises as RuntimeError, and returns true.
  */
 bool deps_refused(ReportList *reports, const char *what);
+
+/** `frees`: as #deps_refused, for a script freeing data-blocks. */
+bool frees_refused(ReportList *reports, const char *what);
 
 /**
  * Is the calling thread the worker of the job that holds the lock?

@@ -63,6 +63,7 @@ static uint32_t switches_parse()
       {"tags", TAGS},
       {"writes", WRITES},
       {"oldcmds", OLDCMDS},
+      {"frees", FREES},
   };
   uint32_t result = 0;
   std::string list = value;
@@ -276,6 +277,16 @@ void note_refusal(const char *what)
 bool deps_refused(ReportList *reports, const char *what)
 {
   if (!on(DEPS) || !main_thread_job_holds_lock()) {
+    return false;
+  }
+  BKE_reportf(reports, RPT_ERROR, "%s refused: %s", what, refusal_text());
+  note_refusal(what);
+  return true;
+}
+
+bool frees_refused(ReportList *reports, const char *what)
+{
+  if (!on(FREES) || !main_thread_job_holds_lock()) {
     return false;
   }
   BKE_reportf(reports, RPT_ERROR, "%s refused: %s", what, refusal_text());
