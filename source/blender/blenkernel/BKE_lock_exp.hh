@@ -29,6 +29,8 @@
  *   returns while its job runs, five jobs raise the lock late in their own thread).
  * - `frees`: `bpy.data.<kind>.remove()`, `bpy.data.batch_remove()` and
  *   `bpy.data.orphans_purge()` are refused on the main thread while a job holds the lock.
+ * - `lanote`: the Line Art bake's worker does not call #WM_event_add_notifier, which reads the
+ *   main thread's context. The job's timer and its end callback notify on the main thread.
  * - `nocheck9`: the update around a Python operator call ignores the lock again.
  * - `oldbake`: `DPAINT_OT_bake` starts its job and returns, as in Blender 5.3.0.
  *
@@ -61,6 +63,7 @@ enum Switch : uint32_t {
   WRITES = (1u << 10),
   OLDCMDS = (1u << 11),
   FREES = (1u << 12),
+  LANOTE = (1u << 13),
 };
 
 /** The switches, parsed once during static initialization. */

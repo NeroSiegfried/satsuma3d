@@ -10,6 +10,7 @@
 
 #include "BLI_listbase.hh"
 
+#include "BKE_lock_exp.hh"
 #include "BKE_context.hh"
 #include "BKE_curves.hh"
 #include "BKE_global.hh"
@@ -318,7 +319,13 @@ static void lineart_bake_startjob(void *customdata, wmJobWorkerStatus *worker_st
       Object *ob = bj->objects[object];
       if (bake_single_target(bj, ob, frame)) {
         DEG_id_tag_update(ob->data, ID_RECALC_GEOMETRY);
-        WM_event_add_notifier(bj->C, NC_GPENCIL | ND_DATA | NA_EDITED, ob);
+        /* Lock experiment (`lanote`): this is the job's thread. The notifier call reads the
+         * operator's context, which the main thread may be changing, and adds to the window
+         * manager's list with no lock. The job's timer sends the same notifier on the main
+         * thread while the job runs, and the end callback notifies every object. */
+        if (!bke::lock_exp::on(bke::lock_exp::LANOTE)) {
+          WM_event_add_notifier(bj->C, NC_GPENCIL | ND_DATA | NA_EDITED, ob);
+        }
       }
     }
 

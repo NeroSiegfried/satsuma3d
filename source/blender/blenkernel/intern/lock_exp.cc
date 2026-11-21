@@ -64,6 +64,7 @@ static uint32_t switches_parse()
       {"writes", WRITES},
       {"oldcmds", OLDCMDS},
       {"frees", FREES},
+      {"lanote", LANOTE},
   };
   uint32_t result = 0;
   std::string list = value;
