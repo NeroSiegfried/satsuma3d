@@ -20,6 +20,7 @@
 #include "DNA_scene_types.h"
 #include "DNA_vfont_types.h"
 
+#include "BKE_lock_exp.hh"
 #include "BKE_collection.hh"
 #include "BKE_global.hh"
 #include "BKE_main.hh"
@@ -349,6 +350,11 @@ void DEG_graph_relations_update(Depsgraph *graph)
 
 void DEG_relations_tag_update(Main *bmain)
 {
+  /* Lock experiment (`tags`). */
+  if (bke::lock_exp::switches != 0 && DEG_lock_exp_keep_tag()) [[unlikely]] {
+    DEG_lock_exp_keep_relations_tag();
+    return;
+  }
   DEG_GLOBAL_DEBUG_PRINTF(TAG, "%s: Tagging relations for update.\n", __func__);
   for (deg::Depsgraph *depsgraph : deg::get_all_registered_graphs(bmain)) {
     DEG_graph_tag_relations_update(reinterpret_cast<Depsgraph *>(depsgraph));

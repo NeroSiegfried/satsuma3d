@@ -202,6 +202,16 @@ void DEG_evaluate_on_framechange(
 bool DEG_lock_exp_skip(Depsgraph *graph, const char *function);
 
 /**
+ * Lock experiment (`tags`): apply the tags kept aside while a job held the interface lock. Does
+ * nothing off the main thread, or while a job still holds the lock.
+ */
+void DEG_lock_exp_tags_flush(Main *bmain);
+/** Lock experiment (`tags`): should a tag made now be kept aside? */
+bool DEG_lock_exp_keep_tag();
+/** Lock experiment (`tags`): keep a relations tag aside for every graph. */
+void DEG_lock_exp_keep_relations_tag();
+
+/**
  * Data changed recalculation entry point.
  * Evaluate all nodes tagged for updating.
  */

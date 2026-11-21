@@ -655,6 +655,11 @@ void wm_event_do_notifiers(bContext *C)
   /* Ensure inside render boundary. */
   GPU_render_begin();
 
+  /* Lock experiment (`tags`): apply the tags kept during a job before scripts run again. */
+  if (bke::lock_exp::on(bke::lock_exp::TAGS)) {
+    DEG_lock_exp_tags_flush(CTX_data_main(C));
+  }
+
   /* Run the timer before assigning `wm` in the unlikely case a timer loads a file, see #80028. */
   wm_event_timers_execute(C);
 

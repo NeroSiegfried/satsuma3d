@@ -21,6 +21,8 @@
  *   unless the operator has `OPTYPE_LOCK_BYPASS`, and its `poll()` answers false.
  * - `deps`: `Context.evaluated_depsgraph_get()`, `Scene.frame_set()`, `ViewLayer.update()` and
  *   `Depsgraph.update()` raise an error on the main thread while a job holds the lock.
+ * - `tags`: a depsgraph tag made on the main thread while a job holds the lock is kept aside
+ *   and applied on the main thread once the job no longer holds it.
  * - `nocheck9`: the update around a Python operator call ignores the lock again.
  * - `oldbake`: `DPAINT_OT_bake` starts its job and returns, as in Blender 5.3.0.
  *
@@ -49,6 +51,7 @@ enum Switch : uint32_t {
   OLDBAKE = (1u << 6),
   LOOP = (1u << 7),
   SKIPALL = (1u << 8),
+  TAGS = (1u << 9),
 };
 
 /** The switches, parsed once during static initialization. */
@@ -106,6 +109,9 @@ const char *refusal_text();
 /** With `trace` on, note in the log that a call or step was refused or deferred. */
 void note_refusal(const char *what);
 
+/** With `trace` on, write one NOTE line to the log. */
+void note(const char *text);
+
 /**
  * `deps`: refuse a script's request for an evaluation on the main thread while a job holds the
  * lock. Adds an error to `reports`, which Python raises as RuntimeError, and returns true.
@@ -132,6 +138,8 @@ enum class EventClass {
   OtherThread,
   /** `skip`, `skipall`: an evaluation the main thread did not run. */
   Skip,
+  /** `tags`: a depsgraph tag kept aside until the job no longer holds the lock. */
+  KeptTag,
 };
 
 /** Classify an evaluation about to start on the calling thread. Only call with `trace` on. */

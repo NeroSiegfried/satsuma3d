@@ -60,6 +60,7 @@ static uint32_t switches_parse()
       {"oldbake", OLDBAKE},
       {"loop", LOOP},
       {"skipall", SKIPALL},
+      {"tags", TAGS},
   };
   uint32_t result = 0;
   std::string list = value;
@@ -254,6 +255,13 @@ const char *refusal_text()
 {
   return "a job holds the interface lock (WindowManager.is_interface_locked is True), "
          "call again after the job ends";
+}
+
+void note(const char *text)
+{
+  if (on(TRACE)) {
+    trace_note("%s", text);
+  }
 }
 
 void note_refusal(const char *what)
@@ -489,7 +497,8 @@ void trace_log(const EventClass event_class,
 
   const char *class_name = event_class == EventClass::Door        ? "door" :
                            event_class == EventClass::OtherThread ? "other_thread" :
-                                                                    "skip";
+                           event_class == EventClass::Skip        ? "skip" :
+                                                                    "kept_tag";
   const wmWindowManager *wm = trace_wm();
   const Holder holder = wm ? Holder(wm->runtime->interface_lock_holder.load()) : Holder::None;
   const int job_type = wm ? wm->runtime->interface_lock_job_type.load() : 0;

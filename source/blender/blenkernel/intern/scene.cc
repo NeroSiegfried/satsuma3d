@@ -2798,6 +2798,10 @@ static void scene_graph_update_tagged(Depsgraph *depsgraph, Main *bmain, bool on
   if (bke::lock_exp::switches != 0 && DEG_lock_exp_skip(depsgraph, "scene_graph_update_tagged")) {
     return;
   }
+  /* Lock experiment (`tags`): apply the tags kept during a job before the relations update. */
+  if (bke::lock_exp::on(bke::lock_exp::TAGS)) {
+    DEG_lock_exp_tags_flush(bmain);
+  }
 
   Scene *scene = DEG_get_input_scene(depsgraph);
   ViewLayer *view_layer = DEG_get_input_view_layer(depsgraph);
@@ -2888,6 +2892,10 @@ void BKE_scene_graph_update_for_newframe_ex(Depsgraph *depsgraph, const bool cle
       DEG_lock_exp_skip(depsgraph, "BKE_scene_graph_update_for_newframe_ex"))
   {
     return;
+  }
+  /* Lock experiment (`tags`). */
+  if (bke::lock_exp::on(bke::lock_exp::TAGS)) {
+    DEG_lock_exp_tags_flush(DEG_get_bmain(depsgraph));
   }
   Scene *scene = DEG_get_input_scene(depsgraph);
   Main *bmain = DEG_get_bmain(depsgraph);

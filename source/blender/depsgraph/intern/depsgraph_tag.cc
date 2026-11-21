@@ -17,6 +17,7 @@
 
 #include "BLI_index_range.hh"
 #include "BLI_math_bits.hh"
+#include "BLI_string.hh"
 #include "BLI_utildefines.hh"
 
 #include "DNA_curve_types.h"
@@ -29,7 +30,9 @@
 #include "BKE_global.hh"
 #include "BKE_idtype.hh"
 #include "BKE_image.hh"
+#include "BKE_lib_id.hh"
 #include "BKE_lib_override.hh"
+#include "BKE_lock_exp.hh"
 #include "BKE_node.hh"
 #include "BKE_scene.hh"
 #include "BKE_workspace.hh"
@@ -661,8 +664,60 @@ NodeType geometry_tag_to_component(const ID *id)
   return NodeType::UNDEFINED;
 }
 
+/* -------------------------------------------------------------------- */
+/** \name Lock experiment (`tags`)
+ *
+ * A tag made on the main thread while a job holds the interface lock is kept aside, by the
+ * ID's session uid (the ID may be freed or renamed before the flush), and applied on the main
+ * thread once the job no longer holds the lock. Nothing is written now: not the depsgraphs and
+ * not #ID.recalc of the original, which the job's own frame updates read and clear.
+ * \{ */
+
+struct LockExpPendingTag {
+  uint32_t session_uid;
+  short id_type;
+  uint flags;
+  eUpdateSource update_source;
+};
+
+/* Main thread only. */
+static Vector<LockExpPendingTag> lock_exp_pending_tags;
+static bool lock_exp_pending_relations = false;
+static bool lock_exp_pending_time = false;
+
+static bool lock_exp_keep_tag()
+{
+  return bke::lock_exp::on(bke::lock_exp::TAGS) && bke::lock_exp::main_thread_job_holds_lock();
+}
+
+static void lock_exp_log_kept(const char *function)
+{
+  if (bke::lock_exp::on(bke::lock_exp::TRACE)) {
+    bke::lock_exp::trace_log(bke::lock_exp::EventClass::KeptTag, function, true, true);
+  }
+}
+
+static void lock_exp_keep_id_tag(const ID *id, const uint flags, const eUpdateSource source)
+{
+  for (LockExpPendingTag &tag : lock_exp_pending_tags) {
+    if (tag.session_uid == id->session_uid && tag.update_source == source) {
+      tag.flags |= flags;
+      lock_exp_log_kept("DEG_id_tag_update");
+      return;
+    }
+  }
+  lock_exp_pending_tags.append({id->session_uid, short(GS(id->name)), flags, source});
+  lock_exp_log_kept("DEG_id_tag_update");
+}
+
+/** \} */
+
 void id_tag_update(Main *bmain, ID *id, uint flags, eUpdateSource update_source)
 {
+  if (bke::lock_exp::switches != 0 && lock_exp_keep_tag()) [[unlikely]] {
+    lock_exp_keep_id_tag(id, flags, update_source);
+    return;
+  }
   graph_id_tag_update(bmain, nullptr, id, flags, update_source);
   for (deg::Depsgraph *depsgraph : deg::get_all_registered_graphs(bmain)) {
     graph_id_tag_update(bmain, depsgraph, id, flags, update_source);
@@ -866,12 +921,77 @@ void DEG_id_tag_update_for_side_effect_request(Depsgraph *depsgraph, ID *id, uin
 
 void DEG_graph_id_tag_update(Main *bmain, Depsgraph *depsgraph, ID *id, uint flags)
 {
+  /* Lock experiment (`tags`): kept for every graph, the one given may be gone by the flush. */
+  if (bke::lock_exp::switches != 0 && deg::lock_exp_keep_tag()) [[unlikely]] {
+    deg::lock_exp_keep_id_tag(id, flags, deg::DEG_UPDATE_SOURCE_USER_EDIT);
+    return;
+  }
   deg::Depsgraph *graph = reinterpret_cast<deg::Depsgraph *>(depsgraph);
   deg::graph_id_tag_update(bmain, graph, id, flags, deg::DEG_UPDATE_SOURCE_USER_EDIT);
 }
 
+void DEG_lock_exp_tags_flush(Main *bmain)
+{
+  if (deg::lock_exp_pending_tags.is_empty() && !deg::lock_exp_pending_relations &&
+      !deg::lock_exp_pending_time)
+  {
+    return;
+  }
+  if (!BLI_thread_is_main() || bke::lock_exp::main_thread_job_holds_lock()) {
+    return;
+  }
+  /* Move the list out first: tagging may run callbacks. */
+  Vector<deg::LockExpPendingTag> tags = std::move(deg::lock_exp_pending_tags);
+  deg::lock_exp_pending_tags.clear();
+  const bool relations = deg::lock_exp_pending_relations;
+  const bool time = deg::lock_exp_pending_time;
+  deg::lock_exp_pending_relations = false;
+  deg::lock_exp_pending_time = false;
+  int applied = 0;
+  int lost = 0;
+  for (const deg::LockExpPendingTag &tag : tags) {
+    ID *id = BKE_libblock_find_session_uid(bmain, tag.id_type, tag.session_uid);
+    if (id == nullptr) {
+      lost++;
+      continue;
+    }
+    deg::id_tag_update(bmain, id, tag.flags, tag.update_source);
+    applied++;
+  }
+  if (relations) {
+    DEG_relations_tag_update(bmain);
+  }
+  if (time) {
+    DEG_time_tag_update(bmain);
+  }
+  char text[128];
+  SNPRINTF(text,
+           "TAGS\tflush\tapplied=%d\tfreed=%d\trelations=%d\ttime=%d",
+           applied,
+           lost,
+           int(relations),
+           int(time));
+  bke::lock_exp::note(text);
+}
+
+void DEG_lock_exp_keep_relations_tag()
+{
+  deg::lock_exp_pending_relations = true;
+  deg::lock_exp_log_kept("DEG_relations_tag_update");
+}
+
+bool DEG_lock_exp_keep_tag()
+{
+  return deg::lock_exp_keep_tag();
+}
+
 void DEG_time_tag_update(Main *bmain)
 {
+  if (bke::lock_exp::switches != 0 && deg::lock_exp_keep_tag()) [[unlikely]] {
+    deg::lock_exp_pending_time = true;
+    deg::lock_exp_log_kept("DEG_time_tag_update");
+    return;
+  }
   for (deg::Depsgraph *depsgraph : deg::get_all_registered_graphs(bmain)) {
     DEG_graph_time_tag_update(reinterpret_cast<::blender::Depsgraph *>(depsgraph));
   }
