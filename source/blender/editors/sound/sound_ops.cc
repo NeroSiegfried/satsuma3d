@@ -22,6 +22,7 @@
 #include "DNA_sound_types.h"
 #include "DNA_space_types.h"
 
+#include "BKE_lock_exp.hh"
 #include "BKE_context.hh"
 #include "BKE_fcurve.hh"
 #include "BKE_global.hh"
@@ -591,13 +592,40 @@ static bool sound_mixdown_check(bContext * /*C*/, wmOperator *op)
 static wmOperatorStatus sound_mixdown_invoke(bContext *C, wmOperator *op, const wmEvent *event)
 {
   if (RNA_struct_property_is_set(op->ptr, "filepath")) {
-    return sound_mixdown_exec(C, op);
+    const wmOperatorStatus result = sound_mixdown_exec(C, op);
+#ifdef WITH_AUDASPACE
+    /* Run modal until the job is done, as the bakes do, so the operator does not return while
+     * the job still renders the scene's sound. */
+    Scene *scene = CTX_data_scene(C);
+    if (!bke::lock_exp::on(bke::lock_exp::OLDCMDS) && (result & OPERATOR_FINISHED) &&
+        WM_jobs_has_running(CTX_wm_manager(C), scene, WM_JOB_TYPE_SOUND_MIXDOWN))
+    {
+      op->customdata = scene;
+      WM_event_add_modal_handler(C, op);
+      return OPERATOR_RUNNING_MODAL;
+    }
+#endif
+    return result;
   }
 
   return WM_operator_filesel(C, op, event);
 }
 
 #ifdef WITH_AUDASPACE
+
+static wmOperatorStatus sound_mixdown_modal(bContext *C, wmOperator *op, const wmEvent * /*event*/)
+{
+  const Scene *scene = static_cast<const Scene *>(op->customdata);
+  if (!WM_jobs_has_running(CTX_wm_manager(C), scene, WM_JOB_TYPE_SOUND_MIXDOWN)) {
+    return OPERATOR_FINISHED | OPERATOR_PASS_THROUGH;
+  }
+  return OPERATOR_PASS_THROUGH;
+}
+
+static void sound_mixdown_cancel(bContext *C, wmOperator *op)
+{
+  WM_jobs_kill_type(CTX_wm_manager(C), op->customdata, WM_JOB_TYPE_SOUND_MIXDOWN);
+}
 
 static bool sound_mixdown_draw_check_prop(PointerRNA * /*ptr*/,
                                           PropertyRNA *prop,
@@ -820,6 +848,10 @@ static void SOUND_OT_mixdown(wmOperatorType *ot)
   /* API callbacks. */
   ot->exec = sound_mixdown_exec;
   ot->invoke = sound_mixdown_invoke;
+#ifdef WITH_AUDASPACE
+  ot->modal = sound_mixdown_modal;
+  ot->cancel = sound_mixdown_cancel;
+#endif
 
 #ifdef WITH_AUDASPACE
   ot->check = sound_mixdown_check;

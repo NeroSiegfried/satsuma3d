@@ -62,6 +62,7 @@ static uint32_t switches_parse()
       {"skipall", SKIPALL},
       {"tags", TAGS},
       {"writes", WRITES},
+      {"oldcmds", OLDCMDS},
   };
   uint32_t result = 0;
   std::string list = value;
