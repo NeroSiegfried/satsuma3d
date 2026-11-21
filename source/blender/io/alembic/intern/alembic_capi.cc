@@ -33,6 +33,7 @@
 #include "DNA_object_types.h"
 #include "DNA_scene_types.h"
 
+#include "BKE_lock_exp.hh"
 #include "BKE_cachefile.hh"
 #include "BKE_context.hh"
 #include "BKE_global.hh"
@@ -655,7 +656,10 @@ static void import_startjob(void *user_data, wmJobWorkerStatus *worker_status)
   data->progress = &worker_status->progress;
   data->start_time = timeit::Clock::now();
 
-  WM_locked_interface_set(data->wm, true);
+  /* Lock experiment (`oldcmds`): Blender 5.3.0 raised the lock here, in the job's thread. */
+  if (bke::lock_exp::on(bke::lock_exp::OLDCMDS)) {
+    WM_locked_interface_set(data->wm, true);
+  }
   float file_progress_factor = 1.0f / float(data->paths.size());
   for (int idx : data->paths.index_range()) {
     import_file(data, data->paths[idx].c_str(), file_progress_factor);
@@ -814,6 +818,11 @@ bool ABC_import(bContext *C, const AlembicImportParams *params, bool as_backgrou
   job->is_background_job = as_background_job;
 
   G.is_break = false;
+
+  /* Lock the interface on the main thread before the job starts. The end callback unlocks it. */
+  if (!bke::lock_exp::on(bke::lock_exp::OLDCMDS)) {
+    WM_locked_interface_set(job->wm, true);
+  }
 
   bool import_ok = false;
   if (as_background_job) {
