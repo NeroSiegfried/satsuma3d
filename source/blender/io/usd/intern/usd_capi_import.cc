@@ -10,6 +10,7 @@
 #include "usd_reader_prim.hh"
 #include "usd_reader_stage.hh"
 
+#include "BKE_lock_exp.hh"
 #include "BKE_cachefile.hh"
 #include "BKE_collection.hh"
 #include "BKE_context.hh"
@@ -131,7 +132,8 @@ static void import_startjob(void *customdata, wmJobWorkerStatus *worker_status)
 
   data->params.worker_status = worker_status;
 
-  if (data->wm) {
+  /* Lock experiment (`oldcmds`): Blender 5.3.0 raised the lock here, in the job's thread. */
+  if (data->wm && bke::lock_exp::on(bke::lock_exp::OLDCMDS)) {
     WM_locked_interface_set(data->wm, true);
   }
   G.is_break = false;
@@ -468,6 +470,11 @@ bool USD_import(bContext *C,
   job->params = *params;
 
   G.is_break = false;
+
+  /* Lock the interface on the main thread before the job starts. The end callback unlocks it. */
+  if (job->wm && !bke::lock_exp::on(bke::lock_exp::OLDCMDS)) {
+    WM_locked_interface_set(job->wm, true);
+  }
 
   bool import_ok = false;
   if (as_background_job) {
