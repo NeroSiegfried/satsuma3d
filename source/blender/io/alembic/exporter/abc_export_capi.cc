@@ -19,6 +19,7 @@
 
 #include "DNA_scene_types.h"
 
+#include "BKE_lock_exp.hh"
 #include "BKE_context.hh"
 #include "BKE_global.hh"
 #include "BKE_lib_id.hh"
@@ -94,7 +95,10 @@ static void export_startjob(void *customdata, wmJobWorkerStatus *worker_status)
   data->start_time = timeit::Clock::now();
 
   G.is_rendering = true;
-  WM_locked_interface_set(data->wm, true);
+  /* Lock experiment (`oldcmds`): Blender 5.3.0 raised the lock here, in the job's thread. */
+  if (bke::lock_exp::on(bke::lock_exp::OLDCMDS)) {
+    WM_locked_interface_set(data->wm, true);
+  }
   G.is_break = false;
 
   worker_status->progress = 0.0f;
@@ -236,6 +240,11 @@ bool ABC_export(Scene *scene,
   }
 
   bool export_ok = false;
+  /* Lock the interface on the main thread before the job starts, as the bakes do, and not late
+   * in the job's thread. The end callback unlocks it. */
+  if (!bke::lock_exp::on(bke::lock_exp::OLDCMDS)) {
+    WM_locked_interface_set(job->wm, true);
+  }
   if (as_background_job) {
     wmJob *wm_job = WM_jobs_get(job->wm,
                                 CTX_wm_window(C),
