@@ -81,6 +81,32 @@ static const char *opname_as_py(const char *opname, char opname_buf[OP_MAX_TYPEN
  * \{ */
 
 /**
+ * Lock experiment (`ops`): is a call of this operator from a script refused now? True on the main
+ * thread while a job holds the interface lock, unless the operator has #OPTYPE_LOCK_BYPASS. With
+ * `raise_error` it sets a RuntimeError that names the operator.
+ */
+static bool bpy_op_lock_exp_refused(const char *opname, const bool raise_error)
+{
+  if (!bke::lock_exp::on(bke::lock_exp::OPS) || !bke::lock_exp::main_thread_job_holds_lock()) {
+    return false;
+  }
+  const wmOperatorType *ot = WM_operatortype_find(opname, true);
+  if (ot == nullptr || (ot->flag & OPTYPE_LOCK_BYPASS)) {
+    return false;
+  }
+  char opname_buf[OP_MAX_TYPENAME];
+  const char *opname_py = opname_as_py(opname, opname_buf);
+  if (raise_error) {
+    PyErr_Format(PyExc_RuntimeError,
+                 "Operator bpy.ops.%.200s refused: %s",
+                 opname_py,
+                 bke::lock_exp::refusal_text());
+  }
+  bke::lock_exp::note_refusal(opname_py);
+  return true;
+}
+
+/**
  * Update view layer dependencies.
  * If there is no active view layer update all view layers.
  */
@@ -210,7 +236,10 @@ static PyObject *bpy_op_fn_poll_impl(const char *opname, const char *context_str
   }
 
   /* main purpose of this function */
-  PyObject *ret = WM_operator_poll_context(C, ot, context) ? Py_True : Py_False;
+  PyObject *ret = (!bpy_op_lock_exp_refused(opname, false) &&
+                   WM_operator_poll_context(C, ot, context)) ?
+                      Py_True :
+                      Py_False;
 
   return Py_NewRef(ret);
 }
@@ -410,6 +439,11 @@ static PyObject *bpy_op_fn_call(BPyOpFunction *self, PyObject *args, PyObject *k
    * does not enforce this (unlike regular Python function calls). */
   if (kwargs && !PyC_Dict_CheckKeysAreStrings(kwargs)) {
     PyErr_SetString(PyExc_TypeError, "keywords must be strings");
+    return nullptr;
+  }
+
+  /* Lock experiment (`ops`): refuse before the update that comes first. */
+  if (bpy_op_lock_exp_refused(self->idname, true)) {
     return nullptr;
   }
 

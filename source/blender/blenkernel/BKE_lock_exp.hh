@@ -17,7 +17,8 @@
  * - `skip`: the main thread does not evaluate the view layer's own depsgraph while a job holds
  *   the lock. The depsgraph keeps its tags and is evaluated after the job.
  * - `skipall`: as `skip`, for private depsgraphs too.
- * - `ops`: reserved, script operator calls are refused under the lock.
+ * - `ops`: a script's operator call on the main thread is refused while a job holds the lock,
+ *   unless the operator has `OPTYPE_LOCK_BYPASS`, and its `poll()` answers false.
  * - `deps`: reserved, script depsgraph requests are refused under the lock.
  * - `nocheck9`: the update around a Python operator call ignores the lock again.
  * - `oldbake`: `DPAINT_OT_bake` starts its job and returns, as in Blender 5.3.0.
