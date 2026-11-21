@@ -26,6 +26,7 @@
 #include "DNA_modifier_types.h"
 #include "DNA_windowmanager_types.h"
 
+#include "BKE_lock_exp.hh"
 #include "BKE_bake_geometry_nodes_modifier.hh"
 #include "BKE_bake_geometry_nodes_modifier_pack.hh"
 #include "BKE_context.hh"
@@ -82,7 +83,10 @@ static void simulate_to_frame_startjob(void *customdata, wmJobWorkerStatus *work
   SimulateToFrameJob &job = *static_cast<SimulateToFrameJob *>(customdata);
   G.is_rendering = true;
   G.is_break = false;
-  WM_locked_interface_set(job.wm, true);
+  /* Lock experiment (`oldcmds`): Blender 5.3.0 raised the lock here, in the job's thread. */
+  if (bke::lock_exp::on(bke::lock_exp::OLDCMDS)) {
+    WM_locked_interface_set(job.wm, true);
+  }
 
   Vector<Object *> objects_to_calc;
   for (Object *object : job.objects) {
@@ -186,6 +190,11 @@ static wmOperatorStatus simulate_to_frame_invoke(bContext *C,
   WM_jobs_timer(wm_job, 0.1, NC_OBJECT | ND_MODIFIER, NC_OBJECT | ND_MODIFIER);
   WM_jobs_callbacks(
       wm_job, simulate_to_frame_startjob, nullptr, nullptr, simulate_to_frame_endjob);
+
+  /* Lock the interface on the main thread before the job starts. The end callback unlocks it. */
+  if (!bke::lock_exp::on(bke::lock_exp::OLDCMDS)) {
+    WM_locked_interface_set(wm, true);
+  }
 
   WM_jobs_start(CTX_wm_manager(C), wm_job);
   WM_event_add_modal_handler(C, op);
