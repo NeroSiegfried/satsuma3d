@@ -347,6 +347,10 @@ bool DEG_is_fully_evaluated(const Depsgraph *depsgraph)
   if (deg_graph->need_update_relations) {
     return false;
   }
+  /* Lock experiment: an evaluation was skipped under the interface lock. */
+  if (deg_graph->lock_exp_skipped) {
+    return false;
+  }
   /* Check whether IDs are up to date. */
   if (!deg_graph->entry_tags.is_empty()) {
     return false;

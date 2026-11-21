@@ -14,8 +14,9 @@
  * - `trace`: log each evaluation the main thread starts while a job holds the lock.
  * - `noholder`: the checks read the plain lock flag instead of the holder record.
  * - `loop`: the main loop's frame change waits while a job holds the lock, and runs once after.
- * - `skip`: reserved, the main thread's evaluation obeys the lock.
- * - `skipall`: reserved, as `skip` for private depsgraphs too.
+ * - `skip`: the main thread does not evaluate the view layer's own depsgraph while a job holds
+ *   the lock. The depsgraph keeps its tags and is evaluated after the job.
+ * - `skipall`: as `skip`, for private depsgraphs too.
  * - `ops`: reserved, script operator calls are refused under the lock.
  * - `deps`: reserved, script depsgraph requests are refused under the lock.
  * - `nocheck9`: the update around a Python operator call ignores the lock again.
@@ -120,6 +121,8 @@ enum class EventClass {
   Door,
   /** Information only: a thread that is neither the main thread nor the lock's worker. */
   OtherThread,
+  /** `skip`, `skipall`: an evaluation the main thread did not run. */
+  Skip,
 };
 
 /** Classify an evaluation about to start on the calling thread. Only call with `trace` on. */

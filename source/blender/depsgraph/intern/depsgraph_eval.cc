@@ -38,6 +38,9 @@ static void deg_flush_updates_and_refresh(deg::Depsgraph *deg_graph,
     BKE_scene_frame_set(deg_graph->scene_cow, deg_graph->frame);
   }
 
+  /* Lock experiment: this evaluation runs, so a skipped one is caught up. */
+  deg_graph->lock_exp_skipped = false;
+
   deg::graph_tag_ids_for_visible_update(deg_graph);
   deg::deg_graph_flush_updates(deg_graph);
   BLI_assert(deg_graph->sync_writeback_callbacks.is_empty());
@@ -69,10 +72,42 @@ static void deg_lock_exp_trace(Depsgraph *graph, const char *function, const boo
   bke::lock_exp::trace_log(event_class, function, own_depsgraph, tagged);
 }
 
+static bool deg_lock_exp_is_own(Depsgraph *graph)
+{
+  const Scene *scene = DEG_get_input_scene(graph);
+  const ViewLayer *view_layer = DEG_get_input_view_layer(graph);
+  return BKE_scene_get_depsgraph(scene, view_layer) == graph;
+}
+
+bool DEG_lock_exp_skip(Depsgraph *graph, const char *function)
+{
+  using namespace bke::lock_exp;
+  if (!(on(SKIP) || on(SKIPALL)) || !main_thread_job_holds_lock()) {
+    return false;
+  }
+  const bool own_depsgraph = deg_lock_exp_is_own(graph);
+  if (!own_depsgraph && !on(SKIPALL)) {
+    return false;
+  }
+  deg::Depsgraph *deg_graph = reinterpret_cast<deg::Depsgraph *>(graph);
+  if (on(TRACE)) {
+    trace_log(EventClass::Skip, function, own_depsgraph, !DEG_is_fully_evaluated(graph));
+  }
+  /* The tags stay in the graph. The frame is not stored, so the next refresh sees the scene's
+   * frame differ from the graph's and tags the time source. */
+  deg_graph->lock_exp_skipped = true;
+  return true;
+}
+
 void DEG_evaluate_on_refresh(Depsgraph *graph, const DepsgraphEvaluateSyncWriteback sync_writeback)
 {
-  if (bke::lock_exp::on(bke::lock_exp::TRACE)) [[unlikely]] {
-    deg_lock_exp_trace(graph, "DEG_evaluate_on_refresh", !DEG_is_fully_evaluated(graph));
+  if (bke::lock_exp::switches != 0) [[unlikely]] {
+    if (DEG_lock_exp_skip(graph, "DEG_evaluate_on_refresh")) {
+      return;
+    }
+    if (bke::lock_exp::on(bke::lock_exp::TRACE)) {
+      deg_lock_exp_trace(graph, "DEG_evaluate_on_refresh", !DEG_is_fully_evaluated(graph));
+    }
   }
   deg::Depsgraph *deg_graph = reinterpret_cast<deg::Depsgraph *>(graph);
   const Scene *scene = DEG_get_input_scene(graph);
@@ -100,8 +135,13 @@ void DEG_evaluate_on_framechange(Depsgraph *graph,
                                  float frame,
                                  const DepsgraphEvaluateSyncWriteback sync_writeback)
 {
-  if (bke::lock_exp::on(bke::lock_exp::TRACE)) [[unlikely]] {
-    deg_lock_exp_trace(graph, "DEG_evaluate_on_framechange", true);
+  if (bke::lock_exp::switches != 0) [[unlikely]] {
+    if (DEG_lock_exp_skip(graph, "DEG_evaluate_on_framechange")) {
+      return;
+    }
+    if (bke::lock_exp::on(bke::lock_exp::TRACE)) {
+      deg_lock_exp_trace(graph, "DEG_evaluate_on_framechange", true);
+    }
   }
   deg::Depsgraph *deg_graph = reinterpret_cast<deg::Depsgraph *>(graph);
   const Scene *scene = DEG_get_input_scene(graph);

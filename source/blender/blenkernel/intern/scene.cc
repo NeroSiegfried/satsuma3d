@@ -93,6 +93,8 @@
 
 #include "ANIM_action.hh"
 
+#include "BKE_lock_exp.hh"
+
 #include "DEG_depsgraph.hh"
 #include "DEG_depsgraph_build.hh"
 #include "DEG_depsgraph_debug.hh"
@@ -2791,6 +2793,11 @@ static void scene_graph_update_tagged(Depsgraph *depsgraph, Main *bmain, bool on
   if (only_if_tagged && DEG_is_fully_evaluated(depsgraph)) {
     return;
   }
+  /* Lock experiment (`skip`): before the update callbacks, the sound update and the clearing of
+   * tags, which all touch the evaluated scene a job may be writing. */
+  if (bke::lock_exp::switches != 0 && DEG_lock_exp_skip(depsgraph, "scene_graph_update_tagged")) {
+    return;
+  }
 
   Scene *scene = DEG_get_input_scene(depsgraph);
   ViewLayer *view_layer = DEG_get_input_view_layer(depsgraph);
@@ -2876,6 +2883,12 @@ void BKE_scene_graph_evaluated_ensure(Depsgraph *depsgraph, Main *bmain)
 
 void BKE_scene_graph_update_for_newframe_ex(Depsgraph *depsgraph, const bool clear_recalc)
 {
+  /* Lock experiment (`skip`): before the frame change handlers and the sound update. */
+  if (bke::lock_exp::switches != 0 &&
+      DEG_lock_exp_skip(depsgraph, "BKE_scene_graph_update_for_newframe_ex"))
+  {
+    return;
+  }
   Scene *scene = DEG_get_input_scene(depsgraph);
   Main *bmain = DEG_get_bmain(depsgraph);
   bool used_multiple_passes = false;

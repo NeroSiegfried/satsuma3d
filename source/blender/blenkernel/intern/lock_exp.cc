@@ -339,6 +339,7 @@ static bool frame_is_inside(const std::string &name)
   static const char *inside[] = {
       "bke::lock_exp::",
       "deg_lock_exp_trace",
+      "DEG_lock_exp_skip",
       "DEG_evaluate_on_refresh",
       "DEG_evaluate_on_framechange",
       "deg::",
@@ -475,7 +476,9 @@ void trace_log(const EventClass event_class,
     key += python;
   }
 
-  const char *class_name = event_class == EventClass::Door ? "door" : "other_thread";
+  const char *class_name = event_class == EventClass::Door        ? "door" :
+                           event_class == EventClass::OtherThread ? "other_thread" :
+                                                                    "skip";
   const wmWindowManager *wm = trace_wm();
   const Holder holder = wm ? Holder(wm->runtime->interface_lock_holder.load()) : Holder::None;
   const int job_type = wm ? wm->runtime->interface_lock_job_type.load() : 0;

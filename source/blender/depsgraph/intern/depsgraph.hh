@@ -110,6 +110,10 @@ struct Depsgraph {
   /* Indicates whether indirect effect of nodes on a directly visible ones needs to be updated. */
   bool need_update_nodes_visibility;
 
+  /* Lock experiment (`skip`, `skipall`): an evaluation was skipped while a job held the interface
+   * lock. The graph does not count as fully evaluated until it is evaluated again. */
+  bool lock_exp_skipped = false;
+
   /* Indicated whether IDs in this graph are to be tagged as if they first appear visible, with
    * an optional tag for their animation (time) update. */
   bool need_tag_id_on_graph_visibility_update;

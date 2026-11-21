@@ -195,6 +195,13 @@ void DEG_evaluate_on_framechange(
     DepsgraphEvaluateSyncWriteback sync_writeback = DEG_EVALUATE_SYNC_WRITEBACK_NO);
 
 /**
+ * Lock experiment (`skip`, `skipall`): should the calling thread skip evaluating this graph now?
+ * True on the main thread while a job holds the interface lock, for the view layer's own graph
+ * (and with `skipall` any graph). The graph is marked so it is evaluated again later.
+ */
+bool DEG_lock_exp_skip(Depsgraph *graph, const char *function);
+
+/**
  * Data changed recalculation entry point.
  * Evaluate all nodes tagged for updating.
  */
