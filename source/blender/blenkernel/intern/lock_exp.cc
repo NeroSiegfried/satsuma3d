@@ -57,6 +57,8 @@ static uint32_t switches_parse()
       {"deps", DEPS},
       {"nocheck9", NOCHECK9},
       {"oldbake", OLDBAKE},
+      {"loop", LOOP},
+      {"skipall", SKIPALL},
   };
   uint32_t result = 0;
   std::string list = value;
@@ -236,6 +238,28 @@ static const wmWindowManager *trace_wm()
     return nullptr;
   }
   return wm;
+}
+
+bool main_thread_job_holds_lock()
+{
+  if (!BLI_thread_is_main()) {
+    return false;
+  }
+  const wmWindowManager *wm = trace_wm();
+  return wm != nullptr && held_by_job(wm);
+}
+
+const char *refusal_text()
+{
+  return "a job holds the interface lock (WindowManager.is_interface_locked is True), "
+         "call again after the job ends";
+}
+
+void note_refusal(const char *what)
+{
+  if (on(TRACE)) {
+    trace_note("REFUSE\t%s", what);
+  }
 }
 
 EventClass trace_classify()

@@ -642,6 +642,13 @@ static bool notifier_refreshes_node_group_operators(const wmNotifier &note)
   return false;
 }
 
+/**
+ * Lock experiment (`loop`): a frame change the main loop put aside while a job held the
+ * interface lock. It runs once, in the first pass of #wm_event_do_notifiers after the lock is
+ * no longer held by a job.
+ */
+static bool lock_exp_frame_change_pending = false;
+
 void wm_event_do_notifiers(bContext *C)
 {
   PRF_scope(ProfileCategory::Core);
@@ -779,6 +786,22 @@ void wm_event_do_notifiers(bContext *C)
       ViewLayer *view_layer = CTX_data_view_layer(C);
       ED_info_stats_clear(wm, view_layer);
       wm_event_add_notifier_intern(wm, CTX_wm_window(C), NC_SPACE | ND_SPACE_INFO, nullptr);
+    }
+
+    if (bke::lock_exp::on(bke::lock_exp::LOOP)) {
+      /* Lock experiment (`loop`): the frame change waits for the job, as #wm_event_do_depsgraph
+       * does, and runs once when the job no longer holds the lock. */
+      const bool job_holds_lock = bke::lock_exp::main_thread_job_holds_lock();
+      if (do_anim && job_holds_lock) {
+        lock_exp_frame_change_pending = true;
+        do_anim = false;
+        bke::lock_exp::note_refusal("loop: frame change put aside");
+      }
+      else if (lock_exp_frame_change_pending && !job_holds_lock) {
+        lock_exp_frame_change_pending = false;
+        do_anim = true;
+        bke::lock_exp::note_refusal("loop: frame change caught up");
+      }
     }
 
     if (do_anim) {

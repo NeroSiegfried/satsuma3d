@@ -13,7 +13,9 @@
  *
  * - `trace`: log each evaluation the main thread starts while a job holds the lock.
  * - `noholder`: the checks read the plain lock flag instead of the holder record.
+ * - `loop`: the main loop's frame change waits while a job holds the lock, and runs once after.
  * - `skip`: reserved, the main thread's evaluation obeys the lock.
+ * - `skipall`: reserved, as `skip` for private depsgraphs too.
  * - `ops`: reserved, script operator calls are refused under the lock.
  * - `deps`: reserved, script depsgraph requests are refused under the lock.
  * - `nocheck9`: the update around a Python operator call ignores the lock again.
@@ -41,6 +43,8 @@ enum Switch : uint32_t {
   DEPS = (1u << 4),
   NOCHECK9 = (1u << 5),
   OLDBAKE = (1u << 6),
+  LOOP = (1u << 7),
+  SKIPALL = (1u << 8),
 };
 
 /** The switches, parsed once during static initialization. */
@@ -86,6 +90,18 @@ void holder_on_job_thread_end(wmWindowManager *wm, const void *job);
  * With `noholder`: is the interface locked at all.
  */
 bool held_by_job(const wmWindowManager *wm);
+/**
+ * Is the calling thread the main thread while a job holds the lock (#held_by_job)?
+ * The question of the enforcing switches.
+ */
+bool main_thread_job_holds_lock();
+
+/** The reason given when a call is refused under the lock. */
+const char *refusal_text();
+
+/** With `trace` on, note in the log that a call or step was refused or deferred. */
+void note_refusal(const char *what);
+
 /**
  * Is the calling thread the worker of the job that holds the lock?
  * With `noholder`: always false, the plain flag cannot tell.
