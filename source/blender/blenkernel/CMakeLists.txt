@@ -170,6 +170,7 @@ set(SRC
   intern/lib_id_remapper.cc
   intern/lib_override.cc
   intern/lib_override_proxy_conversion.cc
+  intern/lock_exp.cc
   intern/lib_query.cc
   intern/lib_remap.cc
   intern/library.cc
@@ -554,6 +555,7 @@ set(SRC
   BKE_volume_openvdb.hh
   BKE_volume_render.hh
   BKE_volume_to_mesh.hh
+  BKE_lock_exp.hh
   BKE_wm_runtime.hh
   BKE_workspace.hh
   BKE_world.h
