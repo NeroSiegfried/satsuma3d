@@ -36,6 +36,7 @@
 #include "DNA_collection_types.h"
 #include "DNA_scene_types.h"
 
+#include "BKE_lock_exp.hh"
 #include "BKE_appdir.hh"
 #include "BKE_blender_version.h"
 #include "BKE_context.hh"
@@ -663,7 +664,8 @@ static void export_startjob(void *customdata, wmJobWorkerStatus *worker_status)
   data->start_time = timeit::Clock::now();
 
   G.is_rendering = true;
-  if (data->wm) {
+  /* Lock experiment (`oldcmds`): Blender 5.3.0 raised the lock here, in the job's thread. */
+  if (data->wm && bke::lock_exp::on(bke::lock_exp::OLDCMDS)) {
     WM_locked_interface_set(data->wm, true);
   }
   G.is_break = false;
@@ -857,6 +859,10 @@ bool USD_export(const bContext *C,
   }
 
   bool export_ok = false;
+  /* Lock the interface on the main thread before the job starts. The end callback unlocks it. */
+  if (job->wm && !bke::lock_exp::on(bke::lock_exp::OLDCMDS)) {
+    WM_locked_interface_set(job->wm, true);
+  }
   if (as_background_job) {
     wmJob *wm_job = WM_jobs_get(job->wm,
                                 CTX_wm_window(C),
